@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Trophy, Users, Shield, FileText, Award, CheckCircle, Trash2, Search, UserCheck, Edit3, ChevronDown, ChevronUp, Star, LogIn, LogOut, Sliders, Key, RotateCcw, Send } from 'lucide-react';
+import { Trophy, Users, Shield, FileText, Award, Trash2, Search, UserCheck, Edit3, ChevronDown, ChevronUp, Star, LogIn, LogOut, Sliders, Key, RotateCcw, Send } from 'lucide-react';
 
 // PEŁNA LISTA SKOCZKÓW Z OFICJALNYCH KADR (ZGODNA Z GRAFIKĄ)
 const INITIAL_JUMPERS = [
@@ -62,6 +62,81 @@ interface UserAccount {
   jumperPoints: Record<string, number>;
 }
 
+interface TeamScoringBreakdown {
+  totalPoints: number;
+  reserveCounts: boolean;
+  replacedMainJumper: string | null;
+  effectiveMainPoints: Record<string, number>;
+  reservePoints: number;
+}
+
+/**
+ * Oblicza łączną punktację drużyny z uwzględnieniem rezerwowego:
+ * 1. Porównuje punkty rezerwowego z najsłabszym wynikiem z wyjściowej piątki.
+ * 2. Jeśli rezerwowy > najsłabszy z piątki, punkty najsłabszego z piątki liczą się jako 0, a punkty rezerwowego wchodzą do sumy.
+ * 3. Jeśli rezerwowy <= najsłabszy z piątki, liczy się wyłącznie wyjściowa piątka.
+ */
+function calculateTeamScoreWithReserve(
+  mainJumpers: string[],
+  reserveJumper: string | null,
+  jumperPoints: Record<string, number>
+): TeamScoringBreakdown {
+  const effectiveMainPoints: Record<string, number> = {};
+  mainJumpers.forEach(name => {
+    effectiveMainPoints[name] = jumperPoints[name] || 0;
+  });
+
+  const reservePoints = reserveJumper ? (jumperPoints[reserveJumper] || 0) : 0;
+
+  if (mainJumpers.length === 0) {
+    return {
+      totalPoints: reserveJumper ? reservePoints : 0,
+      reserveCounts: Boolean(reserveJumper),
+      replacedMainJumper: null,
+      effectiveMainPoints,
+      reservePoints
+    };
+  }
+
+  let weakestMainJumper = mainJumpers[0];
+  let weakestMainPoints = effectiveMainPoints[weakestMainJumper];
+
+  for (let i = 1; i < mainJumpers.length; i++) {
+    const candidate = mainJumpers[i];
+    const candidatePts = effectiveMainPoints[candidate];
+    if (candidatePts < weakestMainPoints) {
+      weakestMainPoints = candidatePts;
+      weakestMainJumper = candidate;
+    }
+  }
+
+  const shouldReserveReplaceWeakest =
+    Boolean(reserveJumper) &&
+    mainJumpers.length >= 5 &&
+    reservePoints > weakestMainPoints;
+
+  if (shouldReserveReplaceWeakest) {
+    effectiveMainPoints[weakestMainJumper] = 0;
+    const sumMainAfterZero = Object.values(effectiveMainPoints).reduce((acc, val) => acc + val, 0);
+    return {
+      totalPoints: sumMainAfterZero + reservePoints,
+      reserveCounts: true,
+      replacedMainJumper: weakestMainJumper,
+      effectiveMainPoints,
+      reservePoints
+    };
+  }
+
+  const totalPoints = Object.values(effectiveMainPoints).reduce((acc, val) => acc + val, 0);
+  return {
+    totalPoints,
+    reserveCounts: false,
+    replacedMainJumper: null,
+    effectiveMainPoints,
+    reservePoints
+  };
+}
+
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [loginInput, setLoginInput] = useState('');
@@ -95,7 +170,7 @@ export default function App() {
     if (usersDb.length > 0 && !adminSelectedTeamId) {
       setAdminSelectedTeamId(usersDb[0].id);
     }
-  }, [usersDb]);
+  }, [usersDb, adminSelectedTeamId]);
 
   useEffect(() => {
     fetch('/api/users')
@@ -103,8 +178,8 @@ export default function App() {
       .then(data => {
         if (data.users && data.users.length > 0) {
           const mapped = data.users.map((d: any) => {
-            let parsedMain = [];
-            let parsedJp = {};
+            let parsedMain: string[] = [];
+            let parsedJp: Record<string, number> = {};
             try {
               parsedMain = typeof d.main_jumpers === 'string' ? JSON.parse(d.main_jumpers) : (d.main_jumpers || []);
             } catch (e) { parsedMain = []; }
@@ -113,12 +188,18 @@ export default function App() {
               parsedJp = typeof d.jumper_points === 'string' ? JSON.parse(d.jumper_points) : (d.jumper_points || {});
             } catch (e) { parsedJp = {}; }
 
+            const computedScore = calculateTeamScoreWithReserve(
+              parsedMain,
+              d.reserve_jumper || null,
+              parsedJp
+            ).totalPoints;
+
             return {
               id: d.id,
               username: d.username,
               role: d.role,
               teamName: d.team_name || 'Moja Drużyna',
-              points: d.points || 0,
+              points: typeof d.points === 'number' ? d.points : computedScore,
               mainJumpers: parsedMain,
               reserveJumper: d.reserve_jumper || null,
               jumperPoints: parsedJp
@@ -137,7 +218,7 @@ export default function App() {
         }
       })
       .catch(() => console.log('Tryb offline'));
-  }, []);
+  }, [adminSelectedTeamId]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,14 +312,29 @@ export default function App() {
       }
     }
 
-    let updatedUser;
+    let nextMain = currentUser.mainJumpers;
+    let nextReserve = currentUser.reserveJumper;
+
     if (isReserve) {
       if (currentUser.reserveJumper) return alert("Masz już rezerwowego!");
-      updatedUser = { ...currentUser, reserveJumper: name };
+      nextReserve = name;
     } else {
       if (currentUser.mainJumpers.length >= 5) return alert("Maksymalnie 5 skoczków w składzie głównym!");
-      updatedUser = { ...currentUser, mainJumpers: [...currentUser.mainJumpers, name] };
+      nextMain = [...currentUser.mainJumpers, name];
     }
+
+    const recomputedPoints = calculateTeamScoreWithReserve(
+      nextMain,
+      nextReserve,
+      currentUser.jumperPoints
+    ).totalPoints;
+
+    const updatedUser: UserAccount = {
+      ...currentUser,
+      mainJumpers: nextMain,
+      reserveJumper: nextReserve,
+      points: recomputedPoints
+    };
 
     setCurrentUser(updatedUser);
     setUsersDb(usersDb.map(u => u.id === currentUser.id ? updatedUser : u));
@@ -247,12 +343,22 @@ export default function App() {
 
   const handleRemoveJumper = (name: string, isReserve: boolean) => {
     if (!currentUser) return;
-    let updatedUser;
-    if (isReserve) {
-      updatedUser = { ...currentUser, reserveJumper: null };
-    } else {
-      updatedUser = { ...currentUser, mainJumpers: currentUser.mainJumpers.filter(j => j !== name) };
-    }
+    const nextMain = isReserve ? currentUser.mainJumpers : currentUser.mainJumpers.filter(j => j !== name);
+    const nextReserve = isReserve ? null : currentUser.reserveJumper;
+
+    const recomputedPoints = calculateTeamScoreWithReserve(
+      nextMain,
+      nextReserve,
+      currentUser.jumperPoints
+    ).totalPoints;
+
+    const updatedUser: UserAccount = {
+      ...currentUser,
+      mainJumpers: nextMain,
+      reserveJumper: nextReserve,
+      points: recomputedPoints
+    };
+
     setCurrentUser(updatedUser);
     setUsersDb(usersDb.map(u => u.id === currentUser.id ? updatedUser : u));
     syncRosterToDb(updatedUser);
@@ -262,7 +368,6 @@ export default function App() {
     const targetUser = usersDb.find(u => u.id === adminSelectedTeamId);
     if (!targetUser) return alert("Wybierz drużynę!");
 
-    let teamTotalPoints = 0;
     const newJp = { ...targetUser.jumperPoints };
 
     targetUser.mainJumpers.forEach(jName => {
@@ -274,7 +379,6 @@ export default function App() {
           newJp[jName] = (newJp[jName] || 0) + earnedPts;
         }
       }
-      teamTotalPoints += (newJp[jName] || 0);
     });
 
     if (targetUser.reserveJumper) {
@@ -288,7 +392,15 @@ export default function App() {
       }
     }
 
-    const updatedUsers = usersDb.map(u => u.id === targetUser.id ? { ...u, points: teamTotalPoints, jumperPoints: newJp } : u);
+    const teamTotalPoints = calculateTeamScoreWithReserve(
+      targetUser.mainJumpers,
+      targetUser.reserveJumper,
+      newJp
+    ).totalPoints;
+
+    const updatedUsers = usersDb.map(u =>
+      u.id === targetUser.id ? { ...u, points: teamTotalPoints, jumperPoints: newJp } : u
+    );
     setUsersDb(updatedUsers);
     if (currentUser && currentUser.id === targetUser.id) {
       setCurrentUser(updatedUsers.find(u => u.id === currentUser.id) || currentUser);
@@ -415,7 +527,12 @@ export default function App() {
     );
   }
 
-  const sortedUsers = [...usersDb].sort((a, b) => b.points - a.points);
+  const usersWithEffectiveScore = usersDb.map(user => ({
+    user,
+    breakdown: calculateTeamScoreWithReserve(user.mainJumpers, user.reserveJumper, user.jumperPoints)
+  }));
+
+  const sortedUsers = [...usersWithEffectiveScore].sort((a, b) => b.breakdown.totalPoints - a.breakdown.totalPoints);
   const filteredJumpers = INITIAL_JUMPERS.filter(j => j.toLowerCase().includes(searchTerm.toLowerCase()));
 
   const selectedAdminTeam = usersDb.find(u => u.id === adminSelectedTeamId);
@@ -492,7 +609,7 @@ export default function App() {
             </h2>
             
             <div className="space-y-3">
-              {sortedUsers.map((user, index) => {
+              {sortedUsers.map(({ user, breakdown }, index) => {
                 const isExpanded = expandedUser === user.id;
 
                 return (
@@ -512,7 +629,7 @@ export default function App() {
                       </div>
 
                       <div className="flex items-center gap-4">
-                        <span className="text-base font-extrabold text-blue-400">{user.points} pkt</span>
+                        <span className="text-base font-extrabold text-blue-400">{breakdown.totalPoints} pkt</span>
                         {isExpanded ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
                       </div>
                     </div>
@@ -521,18 +638,47 @@ export default function App() {
                       <div className="px-4 pb-4 pt-2 bg-slate-900/30 border-t border-slate-800/80 space-y-3">
                         <h4 className="text-xs font-semibold text-slate-400 uppercase">Skład i punkty zawodników w PŚ:</h4>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                          {user.mainJumpers.map((jumperName, jIdx) => (
-                            <div key={jIdx} className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-between text-xs">
-                              <span className="text-slate-300">{jIdx + 1}. {jumperName}</span>
-                              <span className="font-bold text-green-400">{user.jumperPoints[jumperName] || 0} pkt</span>
-                            </div>
-                          ))}
+                          {user.mainJumpers.map((jumperName, jIdx) => {
+                            const rawPts = user.jumperPoints[jumperName] || 0;
+                            const isReplaced = breakdown.reserveCounts && breakdown.replacedMainJumper === jumperName;
+                            const shownPts = isReplaced ? 0 : (breakdown.effectiveMainPoints[jumperName] ?? rawPts);
+
+                            return (
+                              <div
+                                key={jIdx}
+                                className={`p-2.5 bg-slate-950 border rounded-lg flex items-center justify-between text-xs ${
+                                  isReplaced ? 'border-red-500/30 opacity-80' : 'border-slate-800'
+                                }`}
+                              >
+                                <span className="text-slate-300">
+                                  {jIdx + 1}. {jumperName}
+                                  {isReplaced && (
+                                    <span className="ml-1.5 text-[10px] text-red-400">(zastąpiony, było {rawPts})</span>
+                                  )}
+                                </span>
+                                <span className={`font-bold ${isReplaced ? 'text-red-400' : 'text-green-400'}`}>
+                                  {shownPts} pkt
+                                </span>
+                              </div>
+                            );
+                          })}
                           {user.reserveJumper && (
-                            <div className="p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-lg flex items-center justify-between text-xs">
+                            <div
+                              className={`p-2.5 border rounded-lg flex items-center justify-between text-xs ${
+                                breakdown.reserveCounts
+                                  ? 'bg-yellow-950/20 border-yellow-500/30'
+                                  : 'bg-slate-950 border-slate-800/70 opacity-75'
+                              }`}
+                            >
                               <span className="text-yellow-200 flex items-center gap-1">
                                 <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> {user.reserveJumper} (Rezerwa)
+                                <span className="text-[10px] text-slate-400">
+                                  {breakdown.reserveCounts ? '• liczy się' : '• poza sumą'}
+                                </span>
                               </span>
-                              <span className="font-bold text-yellow-400">{user.jumperPoints[user.reserveJumper] || 0} pkt</span>
+                              <span className="font-bold text-yellow-400">
+                                {breakdown.reserveCounts ? `${breakdown.reservePoints} pkt` : `0 pkt (${breakdown.reservePoints})`}
+                              </span>
                             </div>
                           )}
                         </div>
