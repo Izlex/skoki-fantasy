@@ -70,12 +70,6 @@ interface TeamScoringBreakdown {
   reservePoints: number;
 }
 
-/**
- * Oblicza łączną punktację drużyny z uwzględnieniem rezerwowego:
- * 1. Porównuje punkty rezerwowego z najsłabszym wynikiem z wyjściowej piątki.
- * 2. Jeśli rezerwowy > najsłabszy z piątki, punkty najsłabszego z piątki liczą się jako 0, a punkty rezerwowego wchodzą do sumy.
- * 3. Jeśli rezerwowy <= najsłabszy z piątki, liczy się wyłącznie wyjściowa piątka.
- */
 function calculateTeamScoreWithReserve(
   mainJumpers: string[],
   reserveJumper: string | null,
@@ -143,7 +137,7 @@ export default function App() {
   const [passInput, setPassInput] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'team' | 'settings' | 'contests' | 'admin'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'team' | 'settings' | 'contests' | 'scores' | 'admin'>('dashboard');
   const [expandedUser, setExpandedUser] = useState<string | null>(null);
 
   const [usersDb, setUsersDb] = useState<UserAccount[]>([
@@ -155,7 +149,8 @@ export default function App() {
 
   const [searchTerm, setSearchTerm] = useState('');
   
-  const [adminSelectedTeamId, setAdminSelectedTeamId] = useState<string>('');
+  // Wybór drużyny do ręcznego wpisywania pozycji (dostępne dla każdego gracza)
+  const [selectedScoreTeamId, setSelectedScoreTeamId] = useState<string>('');
   const [teamManualPositions, setTeamManualPositions] = useState<Record<string, string>>({});
   const [importStatus, setImportStatus] = useState('');
 
@@ -167,10 +162,10 @@ export default function App() {
   const [newPasswordInput, setNewPasswordInput] = useState('');
 
   useEffect(() => {
-    if (usersDb.length > 0 && !adminSelectedTeamId) {
-      setAdminSelectedTeamId(usersDb[0].id);
+    if (usersDb.length > 0 && !selectedScoreTeamId) {
+      setSelectedScoreTeamId(usersDb[0].id);
     }
-  }, [usersDb, adminSelectedTeamId]);
+  }, [usersDb, selectedScoreTeamId]);
 
   useEffect(() => {
     fetch('/api/users')
@@ -206,8 +201,8 @@ export default function App() {
             };
           });
           setUsersDb(mapped);
-          if (mapped.length > 0 && !adminSelectedTeamId) {
-            setAdminSelectedTeamId(mapped[0].id);
+          if (mapped.length > 0 && !selectedScoreTeamId) {
+            setSelectedScoreTeamId(mapped[0].id);
           }
           
           setCurrentUser(prev => {
@@ -218,7 +213,7 @@ export default function App() {
         }
       })
       .catch(() => console.log('Tryb offline'));
-  }, [adminSelectedTeamId]);
+  }, [selectedScoreTeamId]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -364,8 +359,9 @@ export default function App() {
     syncRosterToDb(updatedUser);
   };
 
+  // ZATWIERDZANIE RĘCZNIE WPISANYCH POZYCJI DLA WYBRANEJ DRUŻYNY (DOSTĘPNE DLA KAŻDEGO GRACZA)
   const handleApplyTeamManualContest = async () => {
-    const targetUser = usersDb.find(u => u.id === adminSelectedTeamId);
+    const targetUser = usersDb.find(u => u.id === selectedScoreTeamId);
     if (!targetUser) return alert("Wybierz drużynę!");
 
     const newJp = { ...targetUser.jumperPoints };
@@ -535,7 +531,7 @@ export default function App() {
   const sortedUsers = [...usersWithEffectiveScore].sort((a, b) => b.breakdown.totalPoints - a.breakdown.totalPoints);
   const filteredJumpers = INITIAL_JUMPERS.filter(j => j.toLowerCase().includes(searchTerm.toLowerCase()));
 
-  const selectedAdminTeam = usersDb.find(u => u.id === adminSelectedTeamId);
+  const selectedScoreTeam = usersDb.find(u => u.id === selectedScoreTeamId);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
@@ -589,6 +585,12 @@ export default function App() {
           className={`py-3 px-4 text-sm font-medium border-b-2 flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'contests' ? 'border-blue-500 text-blue-400 bg-blue-500/5' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
         >
           <FileText className="w-4 h-4" /> Klasyfikacja Fantasy
+        </button>
+        <button 
+          onClick={() => setActiveTab('scores')}
+          className={`py-3 px-4 text-sm font-medium border-b-2 flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'scores' ? 'border-emerald-500 text-emerald-400 bg-emerald-500/5' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+        >
+          <Send className="w-4 h-4" /> Wpisz Wyniki
         </button>
         {currentUser.role === 'admin' && (
           <button 
@@ -913,6 +915,96 @@ export default function App() {
           </div>
         )}
 
+        {/* WPISYWANIE WYNIKÓW KONKURSU — DOSTĘPNE DLA KAŻDEGO ZALOGOWANEGO UCZESTNIKA */}
+        {activeTab === 'scores' && (
+          <div className="bg-slate-900/60 border border-emerald-500/30 rounded-2xl p-6 shadow-xl space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-emerald-400 flex items-center gap-2">
+                <Send className="w-5 h-5" /> Ręczne Wprowadzanie Pozycji dla Drużyny
+              </h2>
+              <p className="text-xs text-slate-400">
+                Każdy uczestnik może zaktualizować wyniki konkursu w razie potrzeby. Wybierz drużynę, wpisz zajęte miejsca (1–30), a system przeliczy punkty PŚ i zapisze je w bazie.
+              </p>
+            </div>
+
+            <div className="bg-slate-950 p-5 border border-slate-800 rounded-xl space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Wybierz Drużynę</label>
+                <select 
+                  value={selectedScoreTeamId}
+                  onChange={e => {
+                    setSelectedScoreTeamId(e.target.value);
+                    setTeamManualPositions({});
+                    setImportStatus('');
+                  }}
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-white"
+                >
+                  {usersDb.map(u => (
+                    <option key={u.id} value={u.id}>{u.teamName} ({u.username})</option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedScoreTeam && (
+                <div className="space-y-3 pt-2">
+                  {selectedScoreTeam.mainJumpers.length === 0 && !selectedScoreTeam.reserveJumper ? (
+                    <p className="text-xs text-slate-500 italic p-3 bg-slate-900 rounded-xl">Ta drużyna nie ma jeszcze wybranych skoczków w składzie.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {selectedScoreTeam.mainJumpers.map((jName, idx) => (
+                        <div key={idx} className="p-2.5 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between gap-3 text-xs">
+                          <span className="text-slate-200 truncate">{idx + 1}. {jName}</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] text-slate-400">Miejsce:</span>
+                            <input 
+                              type="number" 
+                              min="1" 
+                              max="60"
+                              placeholder="np. 5"
+                              value={teamManualPositions[jName] || ''}
+                              onChange={e => setTeamManualPositions({ ...teamManualPositions, [jName]: e.target.value })}
+                              className="w-16 bg-slate-950 border border-slate-700 rounded-lg p-1 text-center text-xs text-white focus:outline-none focus:border-emerald-500 font-bold"
+                            />
+                          </div>
+                        </div>
+                      ))}
+
+                      {selectedScoreTeam.reserveJumper && (
+                        <div className="p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-xl flex items-center justify-between gap-3 text-xs sm:col-span-2">
+                          <span className="text-yellow-200 flex items-center gap-1">
+                            <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> Rezerwa: {selectedScoreTeam.reserveJumper}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] text-slate-400">Miejsce:</span>
+                            <input 
+                              type="number" 
+                              min="1" 
+                              max="60"
+                              placeholder="np. 12"
+                              value={teamManualPositions[selectedScoreTeam.reserveJumper] || ''}
+                              onChange={e => setTeamManualPositions({ ...teamManualPositions, [selectedScoreTeam.reserveJumper!]: e.target.value })}
+                              className="w-16 bg-slate-950 border border-slate-700 rounded-lg p-1 text-center text-xs text-white focus:outline-none focus:border-emerald-500 font-bold"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <button 
+                    onClick={handleApplyTeamManualContest}
+                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 mt-2"
+                  >
+                    <Send className="w-4 h-4" /> Zatwierdź Punkty dla {selectedScoreTeam.teamName}
+                  </button>
+                </div>
+              )}
+
+              {importStatus && <div className="text-xs text-emerald-400 font-medium">{importStatus}</div>}
+            </div>
+          </div>
+        )}
+
         {activeTab === 'admin' && currentUser.role === 'admin' && (
           <div className="space-y-6">
             <div className="bg-slate-900/60 border border-yellow-500/30 rounded-2xl p-6 shadow-xl space-y-6">
@@ -966,93 +1058,6 @@ export default function App() {
                     </button>
                   </div>
                 </form>
-              </div>
-
-              {/* RĘCZNE WPROWADZANIE POZYCJI Z WYBOREM DRUŻYNY */}
-              <div className="bg-slate-950 p-5 border border-slate-800 rounded-xl space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-xs font-semibold text-yellow-400 flex items-center gap-2">
-                      <FileText className="w-4 h-4" /> Ręczne Wprowadzanie Pozycji dla Drużyny
-                    </h3>
-                    <p className="text-[11px] text-slate-400">Wybierz drużynę z listy, wpisz zajęte przez nich pozycje (1-30), a system automatycznie doliczy punkty PŚ!</p>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Wybierz Drużynę</label>
-                    <select 
-                      value={adminSelectedTeamId}
-                      onChange={e => {
-                        setAdminSelectedTeamId(e.target.value);
-                        setTeamManualPositions({});
-                      }}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-white"
-                    >
-                      {usersDb.map(u => (
-                        <option key={u.id} value={u.id}>{u.teamName} ({u.username})</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {selectedAdminTeam && (
-                    <div className="space-y-3 pt-2">
-                      {selectedAdminTeam.mainJumpers.length === 0 && !selectedAdminTeam.reserveJumper ? (
-                        <p className="text-xs text-slate-500 italic p-3 bg-slate-900 rounded-xl">Ta drużyna nie ma jeszcze wybranych skoczków w składzie.</p>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {selectedAdminTeam.mainJumpers.map((jName, idx) => (
-                            <div key={idx} className="p-2.5 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between gap-3 text-xs">
-                              <span className="text-slate-200 truncate">{idx + 1}. {jName}</span>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-[10px] text-slate-400">Miejsce:</span>
-                                <input 
-                                  type="number" 
-                                  min="1" 
-                                  max="60"
-                                  placeholder="np. 5"
-                                  value={teamManualPositions[jName] || ''}
-                                  onChange={e => setTeamManualPositions({ ...teamManualPositions, [jName]: e.target.value })}
-                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg p-1 text-center text-xs text-white focus:outline-none focus:border-yellow-500 font-bold"
-                                />
-                              </div>
-                            </div>
-                          ))}
-
-                          {selectedAdminTeam.reserveJumper && (
-                            <div className="p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-xl flex items-center justify-between gap-3 text-xs sm:col-span-2">
-                              <span className="text-yellow-200 flex items-center gap-1">
-                                <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> Rezerwa: {selectedAdminTeam.reserveJumper}
-                              </span>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-[10px] text-slate-400">Miejsce:</span>
-                                <input 
-                                  type="number" 
-                                  min="1" 
-                                  max="60"
-                                  placeholder="np. 12"
-                                  value={teamManualPositions[selectedAdminTeam.reserveJumper] || ''}
-                                  onChange={e => setTeamManualPositions({ ...teamManualPositions, [selectedAdminTeam.reserveJumper!]: e.target.value })}
-                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg p-1 text-center text-xs text-white focus:outline-none focus:border-yellow-500 font-bold"
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <button 
-                        onClick={handleApplyTeamManualContest}
-                        className="w-full py-2.5 bg-yellow-600 hover:bg-yellow-500 text-slate-950 font-bold text-xs rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-yellow-600/20 mt-2"
-                      >
-                        <Send className="w-4 h-4" /> Zatwierdź Punkty dla {selectedAdminTeam.teamName}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {importStatus && <div className="text-xs text-green-400 font-medium">{importStatus}</div>}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
