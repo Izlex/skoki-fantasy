@@ -1,10 +1,16 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { LeagueProvider } from './league';
+import { ToastProvider } from './toast';
 import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
-  </React.StrictMode>
+    <ToastProvider>
+      <LeagueProvider>
+        <App />
+      </LeagueProvider>
+    </ToastProvider>
+  </React.StrictMode>,
 );
