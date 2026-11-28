@@ -623,4 +623,518 @@ export default function App() {
 
                       <div className="flex items-center gap-4">
                         <span className="text-base font-extrabold text-blue-400">{totalPoints} pkt</span>
-                        {isExpanded ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5
+                        {isExpanded ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="px-4 pb-4 pt-2 bg-slate-900/30 border-t border-slate-800/80 space-y-3">
+                        <h4 className="text-xs font-semibold text-slate-400 uppercase">Skład i punkty zawodników w PŚ:</h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                          {user.mainJumpers.map((jumperName, jIdx) => {
+                            const pts = user.jumperPoints[jumperName] || 0;
+                            return (
+                              <div
+                                key={jIdx}
+                                className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-between text-xs"
+                              >
+                                <span className="text-slate-300">{jIdx + 1}. {jumperName}</span>
+                                <span className="font-bold text-green-400">{pts} pkt</span>
+                              </div>
+                            );
+                          })}
+                          {user.reserveJumper && (
+                            <div className="p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-lg flex items-center justify-between text-xs">
+                              <span className="text-yellow-200 flex items-center gap-1">
+                                <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> {user.reserveJumper} (Rezerwa)
+                              </span>
+                              <span className="font-bold text-yellow-400">
+                                {user.jumperPoints[user.reserveJumper] || 0} pkt
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'settings' && (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl max-w-xl">
+            <h2 className="text-lg font-bold mb-2 text-slate-200 flex items-center gap-2">
+              <Edit3 className="w-5 h-5 text-blue-400" /> Zmień Nazwę Swojej Drużyny
+            </h2>
+            <form onSubmit={e => {
+              e.preventDefault();
+              const input = (e.currentTarget.elements.namedItem('teamNameInput') as HTMLInputElement).value;
+              handleSaveMyTeamName(input);
+            }} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Nazwa Drużyny</label>
+                <input 
+                  type="text" 
+                  name="teamNameInput"
+                  defaultValue={currentUser.teamName}
+                  required
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <button 
+                type="submit"
+                className="py-2.5 px-5 bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl transition shadow-lg shadow-blue-600/20"
+              >
+                Zapisz Nazwę w Bazie D1
+              </button>
+            </form>
+          </div>
+        )}
+
+        {activeTab === 'team' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-1 space-y-4">
+              <div className="bg-slate-900/80 border border-blue-500/30 rounded-2xl p-5 shadow-xl space-y-4">
+                <h2 className="text-md font-bold text-blue-400 flex items-center gap-2">
+                  <Users className="w-5 h-5" /> {currentUser.teamName}
+                </h2>
+                
+                {currentUser.mainJumpers.length === 0 ? (
+                  <p className="text-xs text-slate-500 italic">Brak wybranych skoczków.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {currentUser.mainJumpers.map((name, i) => (
+                      <div key={i} className="flex items-center justify-between p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs">
+                        <span className="font-medium text-slate-200">{i+1}. {name}</span>
+                        <button onClick={() => handleRemoveJumper(name, false)} className="text-red-400 hover:text-red-300 p-1">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-slate-800">
+                  <h3 className="text-xs font-semibold text-yellow-400 mb-2">Rezerwowy (1):</h3>
+                  {currentUser.reserveJumper ? (
+                    <div className="flex items-center justify-between p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-xl text-xs">
+                      <span className="font-medium text-yellow-200">⭐ {currentUser.reserveJumper}</span>
+                      <button onClick={() => handleRemoveJumper(currentUser.reserveJumper!, true)} className="text-red-400 hover:text-red-300 p-1">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500 italic">Brak rezerwowego.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-2 space-y-4">
+              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <h2 className="text-md font-bold text-slate-200">Wybierz Skoczków ({INITIAL_JUMPERS.length})</h2>
+                  <div className="relative w-64">
+                    <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
+                    <input 
+                      type="text" 
+                      placeholder="Szukaj..." 
+                      value={searchTerm}
+                      onChange={e => setSearchTerm(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[450px] overflow-y-auto pr-2">
+                  {filteredJumpers.map((jumper, idx) => {
+                    const isSelectedMain = currentUser.mainJumpers.includes(jumper);
+                    const isSelectedReserve = currentUser.reserveJumper === jumper;
+
+                    let takenByTeam: string | null = null;
+                    for (const u of usersDb) {
+                      if (u.mainJumpers.includes(jumper) || u.reserveJumper === jumper) {
+                        takenByTeam = u.teamName;
+                        break;
+                      }
+                    }
+
+                    return (
+                      <div key={idx} className="p-3 bg-slate-950 border border-slate-800/80 rounded-xl flex items-center justify-between">
+                        <div>
+                          <span className="text-xs font-medium text-slate-200 block">{jumper}</span>
+                          {takenByTeam && (
+                            <span className="text-[10px] text-red-400 italic">Zajęty: {takenByTeam}</span>
+                          )}
+                        </div>
+                        <div className="flex gap-1">
+                          <button 
+                            disabled={isSelectedMain || isSelectedReserve || takenByTeam !== null}
+                            onClick={() => handleAddJumper(jumper, false)}
+                            className="px-2 py-1 bg-blue-900/40 hover:bg-blue-600 text-blue-200 text-[10px] rounded-lg border border-blue-500/30 disabled:opacity-30"
+                          >
+                            + Skład
+                          </button>
+                          <button 
+                            disabled={isSelectedMain || isSelectedReserve || takenByTeam !== null}
+                            onClick={() => handleAddJumper(jumper, true)}
+                            className="px-2 py-1 bg-yellow-900/40 hover:bg-yellow-600 text-yellow-200 text-[10px] rounded-lg border border-yellow-500/30 disabled:opacity-30"
+                          >
+                            + Rezerwa
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* RANKING FANTASY */}
+        {activeTab === 'contests' && (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-slate-200 flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-blue-400" /> Ranking Użytych Skoczków
+                </h2>
+                <p className="text-xs text-slate-400">Wyświetla zawodników z Waszych drużyn, posortowanych od najwyższej liczby punktów.</p>
+              </div>
+            </div>
+
+            {(() => {
+              interface FantasyJumper {
+                name: string;
+                pts: number;
+                ownerTeam: string;
+                ownerUser: string;
+                isReserve: boolean;
+              }
+
+              const jumpersList: FantasyJumper[] = [];
+
+              usersDb.forEach(u => {
+                u.mainJumpers.forEach(j => {
+                  jumpersList.push({
+                    name: j,
+                    pts: u.jumperPoints[j] || 0,
+                    ownerTeam: u.teamName,
+                    ownerUser: u.username,
+                    isReserve: false
+                  });
+                });
+                if (u.reserveJumper) {
+                  jumpersList.push({
+                    name: u.reserveJumper,
+                    pts: u.jumperPoints[u.reserveJumper] || 0,
+                    ownerTeam: u.teamName,
+                    ownerUser: u.username,
+                    isReserve: true
+                  });
+                }
+              });
+
+              jumpersList.sort((a, b) => b.pts - a.pts);
+
+              if (jumpersList.length === 0) {
+                return (
+                  <div className="text-center py-12 text-slate-500 text-xs italic bg-slate-950/40 rounded-xl border border-slate-800">
+                    Brak wybranych skoczków w drużynach.
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-2 pt-2">
+                  {jumpersList.map((item, idx) => (
+                    <div 
+                      key={idx} 
+                      className={`p-3 bg-slate-950 border rounded-xl flex items-center justify-between transition ${item.isReserve ? 'border-yellow-500/20 bg-yellow-950/10' : 'border-slate-800'}`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className={`w-6 h-6 flex items-center justify-center font-bold text-xs rounded-lg ${idx === 0 ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30' : idx === 1 ? 'bg-slate-300/20 text-slate-300 border border-slate-400/30' : idx === 2 ? 'bg-amber-700/20 text-amber-500 border border-amber-600/30' : 'bg-slate-900 text-slate-400'}`}>
+                          {idx + 1}
+                        </span>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm text-slate-200">{item.name}</span>
+                            {item.isReserve && (
+                              <span className="text-[10px] px-1.5 py-0.5 bg-yellow-500/10 border border-yellow-500/30 rounded text-yellow-400 flex items-center gap-0.5">
+                                <Star className="w-2.5 h-2.5 fill-yellow-400" /> Rezerwa
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Drużyna: <strong className="text-slate-400">{item.ownerTeam}</strong> ({item.ownerUser})
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <span className="text-base font-extrabold text-yellow-400">{item.pts} pkt</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* WPISYWANIE WYNIKÓW KONKURSU — DOSTĘPNE DLA KAŻDEGO ZALOGOWANEGO UCZESTNIKA */}
+        {activeTab === 'scores' && (
+          <div className="bg-slate-900/60 border border-emerald-500/30 rounded-2xl p-6 shadow-xl space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-emerald-400 flex items-center gap-2">
+                <Send className="w-5 h-5" /> Ręczne Wprowadzanie Pozycji dla Drużyny
+              </h2>
+              <p className="text-xs text-slate-400">
+                Wybierz drużynę, wpisz zajęte miejsca (1–30) tylko tym zawodnikom, którzy mają zapunktować (puste pole lub 0 pkt nie zmienia dotychczasowego dorobku zawodnika).
+              </p>
+            </div>
+
+            <div className="bg-slate-950 p-5 border border-slate-800 rounded-xl space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Wybierz Drużynę</label>
+                <select 
+                  value={selectedScoreTeamId}
+                  onChange={e => {
+                    setSelectedScoreTeamId(e.target.value);
+                    setTeamManualPositions({});
+                    setImportStatus('');
+                  }}
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-white"
+                >
+                  {usersDb.map(u => (
+                    <option key={u.id} value={u.id}>{u.teamName} ({u.username})</option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedScoreTeam && (
+                <div className="space-y-3 pt-2">
+                  {selectedScoreTeam.mainJumpers.length === 0 && !selectedScoreTeam.reserveJumper ? (
+                    <p className="text-xs text-slate-500 italic p-3 bg-slate-900 rounded-xl">Ta drużyna nie ma jeszcze wybranych skoczków w składzie.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {selectedScoreTeam.mainJumpers.map((jName, idx) => (
+                        <div key={idx} className="p-2.5 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between gap-3 text-xs">
+                          <div className="truncate">
+                            <span className="text-slate-200 block truncate">{idx + 1}. {jName}</span>
+                            <span className="text-[10px] text-slate-500">Obecnie: {selectedScoreTeam.jumperPoints[jName] || 0} pkt</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] text-slate-400">Miejsce:</span>
+                            <input 
+                              type="number" 
+                              min="1" 
+                              max="60"
+                              placeholder="np. 5"
+                              value={teamManualPositions[jName] || ''}
+                              onChange={e => setTeamManualPositions({ ...teamManualPositions, [jName]: e.target.value })}
+                              className="w-16 bg-slate-950 border border-slate-700 rounded-lg p-1 text-center text-xs text-white focus:outline-none focus:border-emerald-500 font-bold"
+                            />
+                          </div>
+                        </div>
+                      ))}
+
+                      {selectedScoreTeam.reserveJumper && (
+                        <div className="p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-xl flex items-center justify-between gap-3 text-xs sm:col-span-2">
+                          <div>
+                            <span className="text-yellow-200 flex items-center gap-1">
+                              <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> Rezerwa: {selectedScoreTeam.reserveJumper}
+                            </span>
+                            <span className="text-[10px] text-yellow-400/70">Obecnie: {selectedScoreTeam.jumperPoints[selectedScoreTeam.reserveJumper] || 0} pkt</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] text-slate-400">Miejsce:</span>
+                            <input 
+                              type="number" 
+                              min="1" 
+                              max="60"
+                              placeholder="np. 12"
+                              value={teamManualPositions[selectedScoreTeam.reserveJumper] || ''}
+                              onChange={e => setTeamManualPositions({ ...teamManualPositions, [selectedScoreTeam.reserveJumper!]: e.target.value })}
+                              className="w-16 bg-slate-950 border border-slate-700 rounded-lg p-1 text-center text-xs text-white focus:outline-none focus:border-emerald-500 font-bold"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <button 
+                    onClick={handleApplyTeamManualContest}
+                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 mt-2"
+                  >
+                    <Send className="w-4 h-4" /> Zatwierdź Punkty dla {selectedScoreTeam.teamName}
+                  </button>
+                </div>
+              )}
+
+              {importStatus && <div className="text-xs text-emerald-400 font-medium">{importStatus}</div>}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'admin' && currentUser.role === 'admin' && (
+          <div className="space-y-6">
+            <div className="bg-slate-900/60 border border-yellow-500/30 rounded-2xl p-6 shadow-xl space-y-6">
+              <h2 className="text-lg font-bold text-yellow-400 flex items-center gap-2">
+                <Shield className="w-5 h-5" /> Panel Sterowania Administratora
+              </h2>
+
+              {/* EDYCJA PUNKTÓW POSZCZEGÓLNYCH ZAWODNIKÓW W DRUŻYNIE */}
+              <div className="bg-slate-950 p-5 border border-blue-500/30 rounded-xl space-y-4">
+                <div>
+                  <h3 className="text-xs font-semibold text-blue-400 flex items-center gap-2">
+                    <Sliders className="w-4 h-4" /> Edycja Punktów Zawodników w Drużynie (Baza D1)
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Wybierz drużynę i wpisz dokładną łączną liczbę punktów dla każdego zawodnika, aby poprawić ewentualne błędy. Suma drużyny przeliczy się automatycznie.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Wybierz Drużynę do Edycji</label>
+                  <select 
+                    value={adminJumperEditTeamId}
+                    onChange={e => setAdminJumperEditTeamId(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-white"
+                  >
+                    {usersDb.map(u => {
+                      const total = calculateTeamTotalPoints(u.mainJumpers, u.reserveJumper, u.jumperPoints);
+                      return (
+                        <option key={u.id} value={u.id}>{u.teamName} ({u.username}) — łącznie {total} pkt</option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {adminSelectedEditTeam && (
+                  <div className="space-y-3">
+                    {adminSelectedEditTeam.mainJumpers.length === 0 && !adminSelectedEditTeam.reserveJumper ? (
+                      <p className="text-xs text-slate-500 italic p-3 bg-slate-900 rounded-xl">Brak zawodników w tej drużynie.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {adminSelectedEditTeam.mainJumpers.map((jName, idx) => (
+                          <div key={idx} className="p-2.5 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between gap-3 text-xs">
+                            <span className="text-slate-200 truncate">{idx + 1}. {jName}</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <input 
+                                type="number"
+                                value={adminJumperDraftPoints[jName] ?? '0'}
+                                onChange={e => setAdminJumperDraftPoints({ ...adminJumperDraftPoints, [jName]: e.target.value })}
+                                className="w-20 bg-slate-950 border border-slate-700 rounded-lg p-1.5 text-center text-xs text-white focus:outline-none focus:border-blue-500 font-bold"
+                              />
+                              <span className="text-[10px] text-slate-400">pkt</span>
+                            </div>
+                          </div>
+                        ))}
+
+                        {adminSelectedEditTeam.reserveJumper && (
+                          <div className="p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-xl flex items-center justify-between gap-3 text-xs sm:col-span-2">
+                            <span className="text-yellow-200 flex items-center gap-1">
+                              <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> Rezerwa: {adminSelectedEditTeam.reserveJumper}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <input 
+                                type="number"
+                                value={adminJumperDraftPoints[adminSelectedEditTeam.reserveJumper] ?? '0'}
+                                onChange={e => setAdminJumperDraftPoints({
+                                  ...adminJumperDraftPoints,
+                                  [adminSelectedEditTeam.reserveJumper!]: e.target.value
+                                })}
+                                className="w-20 bg-slate-950 border border-slate-700 rounded-lg p-1.5 text-center text-xs text-white focus:outline-none focus:border-yellow-500 font-bold"
+                              />
+                              <span className="text-[10px] text-slate-400">pkt</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <button 
+                      onClick={handleSaveAdminJumperPoints}
+                      className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-lg shadow-blue-600/20"
+                    >
+                      <Save className="w-4 h-4" /> Zapisz Punkty Zawodników w Bazie D1
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* ZARZĄDZANIE KONTAMI */}
+              <div className="bg-slate-950 p-5 border border-slate-800 rounded-xl space-y-4">
+                <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-2">
+                  <Key className="w-4 h-4 text-yellow-400" /> Zarządzanie Kontami (Edycja Loginu i Hasła w D1)
+                </h3>
+                <form onSubmit={handleAdminUpdateCredentials} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Wybierz Uczestnika</label>
+                    <select 
+                      value={editUserTarget}
+                      onChange={e => setEditUserTarget(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                    >
+                      {usersDb.map(u => (
+                        <option key={u.id} value={u.id}>{u.username} ({u.teamName})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Nowy Login</label>
+                    <input 
+                      type="text" 
+                      value={newUsernameInput}
+                      onChange={e => setNewUsernameInput(e.target.value)}
+                      placeholder="Nowy login..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Nowe Hasło</label>
+                    <input 
+                      type="text" 
+                      value={newPasswordInput}
+                      onChange={e => setNewPasswordInput(e.target.value)}
+                      placeholder="Nowe hasło..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 pt-2">
+                    <button 
+                      type="submit"
+                      className="px-4 py-2 bg-yellow-600 hover:bg-yellow-500 text-slate-950 font-bold text-xs rounded-lg transition"
+                    >
+                      Zapisz Nowy Login i Hasło w Bazie D1
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* RESETOWANIE LIGI */}
+              <div className="bg-red-950/20 p-4 border border-red-500/30 rounded-xl flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xs font-semibold text-red-300">Resetowanie / Czyszczenie Ligi</h3>
+                  <p className="text-[11px] text-slate-400">Usuń punkty testowe i składy przed właściwym draftem.</p>
+                </div>
+                <button 
+                  onClick={handleResetLeague}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-1.5 shrink-0"
+                >
+                  <RotateCcw className="w-4 h-4" /> Resetuj Dane
+                </button>
+              </div>
+
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
