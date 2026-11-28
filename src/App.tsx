@@ -58,22 +58,8 @@ interface UserAccount {
   teamName: string;
   mainJumpers: string[];
   reserveJumper: string | null;
-  points: number;
-  jumperPoints: Record<string, number>;
-}
-
-/**
- * Zwykła, manualna suma punktów wszystkich zawodników w drużynie (5 podstawowych + rezerwa),
- * bez automatycznego zerowania czy podmieniania wyników.
- */
-function calculateTeamTotalPoints(
-  mainJumpers: string[],
-  reserveJumper: string | null,
-  jumperPoints: Record<string, number>
-): number {
-  const mainSum = mainJumpers.reduce((acc, name) => acc + (Number(jumperPoints[name]) || 0), 0);
-  const reserveSum = reserveJumper ? (Number(jumperPoints[reserveJumper]) || 0) : 0;
-  return mainSum + reserveSum;
+  points: number; // Suma punktów drużyny (TOP 5 wyników z każdego pojedynczego konkursu)
+  jumperPoints: Record<string, number>; // Łączny dorobek indywidualny skoczków z całego sezonu
 }
 
 export default function App() {
@@ -99,9 +85,10 @@ export default function App() {
   const [teamManualPositions, setTeamManualPositions] = useState<Record<string, string>>({});
   const [importStatus, setImportStatus] = useState('');
 
-  // Panel admina — bezpośrednia edycja punktów każdego zawodnika w drużynie
+  // Panel admina — edycja indywidualnych punktów skoczków oraz sumy drużyny
   const [adminJumperEditTeamId, setAdminJumperEditTeamId] = useState<string>('u-user-1');
   const [adminJumperDraftPoints, setAdminJumperDraftPoints] = useState<Record<string, string>>({});
+  const [adminTeamTotalDraft, setAdminTeamTotalDraft] = useState<string>('0');
 
   // Panel admina — zmiana loginu i hasła
   const [editUserTarget, setEditUserTarget] = useState<string>('u-user-1');
@@ -114,7 +101,6 @@ export default function App() {
     }
   }, [usersDb, selectedScoreTeamId]);
 
-  // Synchronizuj formularz edycji punktów zawodników w panelu admina przy zmianie wybranej drużyny lub danych
   useEffect(() => {
     const team = usersDb.find(u => u.id === adminJumperEditTeamId);
     if (!team) return;
@@ -126,6 +112,7 @@ export default function App() {
       draft[team.reserveJumper] = String(team.jumperPoints[team.reserveJumper] ?? 0);
     }
     setAdminJumperDraftPoints(draft);
+    setAdminTeamTotalDraft(String(team.points ?? 0));
   }, [adminJumperEditTeamId, usersDb]);
 
   useEffect(() => {
@@ -144,18 +131,17 @@ export default function App() {
               parsedJp = typeof d.jumper_points === 'string' ? JSON.parse(d.jumper_points) : (d.jumper_points || {});
             } catch (e) { parsedJp = {}; }
 
-            const computedScore = calculateTeamTotalPoints(
-              parsedMain,
-              d.reserve_jumper || null,
-              parsedJp
-            );
+            const fallbackSum = [
+              ...parsedMain,
+              ...(d.reserve_jumper ? [d.reserve_jumper] : [])
+            ].reduce((acc, name) => acc + (Number(parsedJp[name]) || 0), 0);
 
             return {
               id: d.id,
               username: d.username,
               role: d.role,
               teamName: d.team_name || 'Moja Drużyna',
-              points: computedScore,
+              points: typeof d.points === 'number' ? d.points : fallbackSum,
               mainJumpers: parsedMain,
               reserveJumper: d.reserve_jumper || null,
               jumperPoints: parsedJp
@@ -279,17 +265,10 @@ export default function App() {
       nextMain = [...currentUser.mainJumpers, name];
     }
 
-    const recomputedPoints = calculateTeamTotalPoints(
-      nextMain,
-      nextReserve,
-      currentUser.jumperPoints
-    );
-
     const updatedUser: UserAccount = {
       ...currentUser,
       mainJumpers: nextMain,
-      reserveJumper: nextReserve,
-      points: recomputedPoints
+      reserveJumper: nextReserve
     };
 
     setCurrentUser(updatedUser);
@@ -302,17 +281,10 @@ export default function App() {
     const nextMain = isReserve ? currentUser.mainJumpers : currentUser.mainJumpers.filter(j => j !== name);
     const nextReserve = isReserve ? null : currentUser.reserveJumper;
 
-    const recomputedPoints = calculateTeamTotalPoints(
-      nextMain,
-      nextReserve,
-      currentUser.jumperPoints
-    );
-
     const updatedUser: UserAccount = {
       ...currentUser,
       mainJumpers: nextMain,
-      reserveJumper: nextReserve,
-      points: recomputedPoints
+      reserveJumper: nextReserve
     };
 
     setCurrentUser(updatedUser);
@@ -320,44 +292,45 @@ export default function App() {
     syncRosterToDb(updatedUser);
   };
 
-  // ZATWIERDZANIE RĘCZNIE WPISANYCH POZYCJI DLA WYBRANEJ DRUŻYNY
-  // Dolicza nowe punkty do bieżących bez zerowania dotychczasowego dorobku (jeśli 0 pkt, punkty zostają bez zmian)
+  // ZATWIERDZANIE RĘCZNIE WPISANYCH POZYCJI PO KONKURSIE:
+  // 1. Każdy skoczek (w tym 6. najsłabszy) zachowuje dotychczasowy dorobek i dopisuje mu się zdobyte w tym konkursie punkty (0 pkt nic nie kasuje).
+  // 2. Do ogólnego wyniku drużyny (targetUser.points) doliczane jest TOP 5 wyników z tego konkretnego konkursu (spośród 5 podstawowych + rezerwy).
   const handleApplyTeamManualContest = async () => {
     const targetUser = usersDb.find(u => u.id === selectedScoreTeamId);
     if (!targetUser) return alert("Wybierz drużynę!");
 
     const newJp = { ...targetUser.jumperPoints };
+    const contestScoresForTop5: number[] = [];
 
-    targetUser.mainJumpers.forEach(jName => {
+    const allTeamJumpers = [
+      ...targetUser.mainJumpers,
+      ...(targetUser.reserveJumper ? [targetUser.reserveJumper] : [])
+    ];
+
+    allTeamJumpers.forEach(jName => {
       const posStr = teamManualPositions[jName];
+      let earnedPts = 0;
       if (posStr !== undefined && posStr !== '') {
         const pos = parseInt(posStr, 10);
         if (!isNaN(pos) && pos > 0) {
-          const earnedPts = FIS_POINTS_MAP[pos] || 0;
-          newJp[jName] = (newJp[jName] || 0) + earnedPts;
+          earnedPts = FIS_POINTS_MAP[pos] || 0;
         }
       }
+      // Dopisz do indywidualnego dorobku zawodnika (0 pkt zostawia wcześniejsze punkty bez zmian)
+      newJp[jName] = (Number(newJp[jName]) || 0) + earnedPts;
+      contestScoresForTop5.push(earnedPts);
     });
 
-    if (targetUser.reserveJumper) {
-      const posStr = teamManualPositions[targetUser.reserveJumper];
-      if (posStr !== undefined && posStr !== '') {
-        const pos = parseInt(posStr, 10);
-        if (!isNaN(pos) && pos > 0) {
-          const earnedPts = FIS_POINTS_MAP[pos] || 0;
-          newJp[targetUser.reserveJumper] = (newJp[targetUser.reserveJumper] || 0) + earnedPts;
-        }
-      }
-    }
+    // Z tego konkretnego konkursu bierzemy 5 najwyższych wyników z całej szóstki (w tym rezerwy)
+    const top5ContestPoints = contestScoresForTop5
+      .sort((a, b) => b - a)
+      .slice(0, 5)
+      .reduce((acc, val) => acc + val, 0);
 
-    const teamTotalPoints = calculateTeamTotalPoints(
-      targetUser.mainJumpers,
-      targetUser.reserveJumper,
-      newJp
-    );
+    const updatedTeamTotalPoints = (Number(targetUser.points) || 0) + top5ContestPoints;
 
     const updatedUsers = usersDb.map(u =>
-      u.id === targetUser.id ? { ...u, points: teamTotalPoints, jumperPoints: newJp } : u
+      u.id === targetUser.id ? { ...u, points: updatedTeamTotalPoints, jumperPoints: newJp } : u
     );
     setUsersDb(updatedUsers);
     if (currentUser && currentUser.id === targetUser.id) {
@@ -368,16 +341,22 @@ export default function App() {
       await fetch('/api/admin/update-points', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: targetUser.id, points: teamTotalPoints, jumperPoints: newJp })
+        body: JSON.stringify({
+          userId: targetUser.id,
+          points: updatedTeamTotalPoints,
+          jumperPoints: newJp
+        })
       });
-      setImportStatus(`Sukces! Zaktualizowano punkty dla drużyny: ${targetUser.teamName}`);
+      setImportStatus(
+        `Zapisano! Drużyna "${targetUser.teamName}" zdobyła w tym konkursie +${top5ContestPoints} pkt (Top 5 z 6). Łącznie drużyna ma: ${updatedTeamTotalPoints} pkt.`
+      );
       setTeamManualPositions({});
     } catch (err) {
       alert("Błąd zapisu punktów w bazie.");
     }
   };
 
-  // PANEL ADMINA: bezpośrednia edycja i zapis punktów poszczególnych zawodników w drużynie
+  // PANEL ADMINA: bezpośrednia edycja indywidualnych punktów skoczków oraz sumy drużyny
   const handleSaveAdminJumperPoints = async () => {
     const targetUser = usersDb.find(u => u.id === adminJumperEditTeamId);
     if (!targetUser) return;
@@ -398,14 +377,13 @@ export default function App() {
       updatedJp[jName] = parsed;
     }
 
-    const newTotalPoints = calculateTeamTotalPoints(
-      targetUser.mainJumpers,
-      targetUser.reserveJumper,
-      updatedJp
-    );
+    const parsedTeamTotal = parseInt(adminTeamTotalDraft, 10);
+    if (isNaN(parsedTeamTotal)) {
+      return alert("Nieprawidłowa wartość łącznych punktów drużyny!");
+    }
 
     const updatedUsers = usersDb.map(u =>
-      u.id === targetUser.id ? { ...u, points: newTotalPoints, jumperPoints: updatedJp } : u
+      u.id === targetUser.id ? { ...u, points: parsedTeamTotal, jumperPoints: updatedJp } : u
     );
     setUsersDb(updatedUsers);
     if (currentUser && currentUser.id === targetUser.id) {
@@ -418,13 +396,13 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: targetUser.id,
-          points: newTotalPoints,
+          points: parsedTeamTotal,
           jumperPoints: updatedJp
         })
       });
-      alert(`Zapisano punkty zawodników dla drużyny "${targetUser.teamName}" (Suma: ${newTotalPoints} pkt).`);
+      alert(`Zapisano zmiany dla drużyny "${targetUser.teamName}" (Suma drużyny: ${parsedTeamTotal} pkt).`);
     } catch (err) {
-      alert("Błąd zapisu punktów zawodników w bazie D1.");
+      alert("Błąd zapisu punktów w bazie D1.");
     }
   };
 
@@ -513,12 +491,7 @@ export default function App() {
     );
   }
 
-  const usersWithTotals = usersDb.map(user => ({
-    user,
-    totalPoints: calculateTeamTotalPoints(user.mainJumpers, user.reserveJumper, user.jumperPoints)
-  }));
-
-  const sortedUsers = [...usersWithTotals].sort((a, b) => b.totalPoints - a.totalPoints);
+  const sortedUsers = [...usersDb].sort((a, b) => (b.points || 0) - (a.points || 0));
   const filteredJumpers = INITIAL_JUMPERS.filter(j => j.toLowerCase().includes(searchTerm.toLowerCase()));
 
   const selectedScoreTeam = usersDb.find(u => u.id === selectedScoreTeamId);
@@ -602,7 +575,7 @@ export default function App() {
             </h2>
             
             <div className="space-y-3">
-              {sortedUsers.map(({ user, totalPoints }, index) => {
+              {sortedUsers.map((user, index) => {
                 const isExpanded = expandedUser === user.id;
 
                 return (
@@ -622,14 +595,14 @@ export default function App() {
                       </div>
 
                       <div className="flex items-center gap-4">
-                        <span className="text-base font-extrabold text-blue-400">{totalPoints} pkt</span>
+                        <span className="text-base font-extrabold text-blue-400">{user.points || 0} pkt</span>
                         {isExpanded ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
                       </div>
                     </div>
 
                     {isExpanded && (
                       <div className="px-4 pb-4 pt-2 bg-slate-900/30 border-t border-slate-800/80 space-y-3">
-                        <h4 className="text-xs font-semibold text-slate-400 uppercase">Skład i punkty zawodników w PŚ:</h4>
+                        <h4 className="text-xs font-semibold text-slate-400 uppercase">Dorobek indywidualny zawodników w PŚ (do drużyny liczy się TOP 5 z każdego konkursu):</h4>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                           {user.mainJumpers.map((jumperName, jIdx) => {
                             const pts = user.jumperPoints[jumperName] || 0;
@@ -802,7 +775,7 @@ export default function App() {
                 <h2 className="text-lg font-bold text-slate-200 flex items-center gap-2">
                   <FileText className="w-5 h-5 text-blue-400" /> Ranking Użytych Skoczków
                 </h2>
-                <p className="text-xs text-slate-400">Wyświetla zawodników z Waszych drużyn, posortowanych od najwyższej liczby punktów.</p>
+                <p className="text-xs text-slate-400">Wyświetla pełny indywidualny dorobek zawodników z Waszych drużyn (niezależnie od limitu TOP 5 dla drużyny).</p>
               </div>
             </div>
 
@@ -893,7 +866,7 @@ export default function App() {
                 <Send className="w-5 h-5" /> Ręczne Wprowadzanie Pozycji dla Drużyny
               </h2>
               <p className="text-xs text-slate-400">
-                Wybierz drużynę, wpisz zajęte miejsca (1–30) tylko tym zawodnikom, którzy mają zapunktować (puste pole lub 0 pkt nie zmienia dotychczasowego dorobku zawodnika).
+                Wpisz zajęte miejsca (1–30) po konkursie. Każdy skoczek zachowuje dotychczasowe punkty + dostaje punkty z tego konkursu (0 pkt nic nie zeruje), a do wyniku drużyny doliczane jest <strong>TOP 5</strong> z całej szóstki z tego konkursu.
               </p>
             </div>
 
@@ -988,14 +961,14 @@ export default function App() {
                 <Shield className="w-5 h-5" /> Panel Sterowania Administratora
               </h2>
 
-              {/* EDYCJA PUNKTÓW POSZCZEGÓLNYCH ZAWODNIKÓW W DRUŻYNIE */}
+              {/* EDYCJA PUNKTÓW DRUŻYNY ORAZ POSZCZEGÓLNYCH ZAWODNIKÓW */}
               <div className="bg-slate-950 p-5 border border-blue-500/30 rounded-xl space-y-4">
                 <div>
                   <h3 className="text-xs font-semibold text-blue-400 flex items-center gap-2">
-                    <Sliders className="w-4 h-4" /> Edycja Punktów Zawodników w Drużynie (Baza D1)
+                    <Sliders className="w-4 h-4" /> Edycja Punktów Drużyny i Zawodników (Baza D1)
                   </h3>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Wybierz drużynę i wpisz dokładną łączną liczbę punktów dla każdego zawodnika, aby poprawić ewentualne błędy. Suma drużyny przeliczy się automatycznie.
+                    Możesz ręcznie poprawić zarówno łączną sumę punktów drużyny w tabeli ligi, jak i indywidualne punkty każdego zawodnika.
                   </p>
                 </div>
 
@@ -1006,17 +979,30 @@ export default function App() {
                     onChange={e => setAdminJumperEditTeamId(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-white"
                   >
-                    {usersDb.map(u => {
-                      const total = calculateTeamTotalPoints(u.mainJumpers, u.reserveJumper, u.jumperPoints);
-                      return (
-                        <option key={u.id} value={u.id}>{u.teamName} ({u.username}) — łącznie {total} pkt</option>
-                      );
-                    })}
+                    {usersDb.map(u => (
+                      <option key={u.id} value={u.id}>{u.teamName} ({u.username}) — suma drużyny: {u.points || 0} pkt</option>
+                    ))}
                   </select>
                 </div>
 
                 {adminSelectedEditTeam && (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
+                    <div className="p-3 bg-blue-950/20 border border-blue-500/30 rounded-xl flex items-center justify-between gap-3">
+                      <div>
+                        <span className="text-xs font-bold text-blue-300 block">Łączne punkty drużyny w Tabeli Ligi</span>
+                        <span className="text-[10px] text-slate-400">Suma punktów TOP 5 z dotychczasowych konkursów</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input 
+                          type="number"
+                          value={adminTeamTotalDraft}
+                          onChange={e => setAdminTeamTotalDraft(e.target.value)}
+                          className="w-24 bg-slate-950 border border-blue-500/50 rounded-lg p-1.5 text-center text-sm text-blue-300 focus:outline-none focus:border-blue-400 font-extrabold"
+                        />
+                        <span className="text-xs text-slate-400">pkt</span>
+                      </div>
+                    </div>
+
                     {adminSelectedEditTeam.mainJumpers.length === 0 && !adminSelectedEditTeam.reserveJumper ? (
                       <p className="text-xs text-slate-500 italic p-3 bg-slate-900 rounded-xl">Brak zawodników w tej drużynie.</p>
                     ) : (
@@ -1062,7 +1048,7 @@ export default function App() {
                       onClick={handleSaveAdminJumperPoints}
                       className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-lg shadow-blue-600/20"
                     >
-                      <Save className="w-4 h-4" /> Zapisz Punkty Zawodników w Bazie D1
+                      <Save className="w-4 h-4" /> Zapisz Zmiany w Bazie D1
                     </button>
                   </div>
                 )}
