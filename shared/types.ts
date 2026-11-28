@@ -9,8 +9,14 @@ export interface User {
   reserveJumper: string | null;
   /** Team total in the league table (sum of TOP 5 of 6 from every contest). */
   points: number;
-  /** Individual career points per jumper (for the "used jumpers" ranking). */
+  /** ALL points each jumper has earned (the individual "used jumpers" ranking). */
   jumperPoints: Record<string, number>;
+  /**
+   * The part of jumperPoints that counted towards the team total (jumper was in the
+   * team's best 5 of 6 for that contest). jumperPoints - countedPoints = points of
+   * results that were dropped. Shown in the league table.
+   */
+  countedPoints: Record<string, number>;
 }
 
 export interface JumperResult {

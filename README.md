@@ -64,5 +64,10 @@ schema.sql   documentation of the tables (applied automatically, see above)
 ## Notes
 
 - Login is intentionally simple (username only) because this is a local game among friends.
+- Every jumper has two point tallies: **W tabeli** (results that counted for the team – best 5 of 6) and
+  **W rankingu** (all of his points). A result that was dropped from the team total still goes to the
+  individual ranking and the history, and is shown in red ("poza TOP 5") in the league table.
+  The admin panel can edit both tallies per jumper (changing "W tabeli" shifts the ranking value and the
+  team total by the same amount until you type over them).
 - Points are always calculated on the server, in one database transaction together with the history entry,
   so a double-click or two open tabs cannot double-count a contest, and any contest can be undone exactly.

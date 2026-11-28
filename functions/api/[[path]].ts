@@ -118,11 +118,15 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
         teams[u.id] = result;
         if (result.jumpers.some((j) => j.position !== null)) anyScored = true;
         const jp = { ...u.jumperPoints };
-        for (const j of result.jumpers) jp[j.name] = (Number(jp[j.name]) || 0) + j.points;
+        const cp = { ...u.countedPoints };
+        for (const j of result.jumpers) {
+          jp[j.name] = (Number(jp[j.name]) || 0) + j.points; // everything goes to the ranking
+          cp[j.name] = (Number(cp[j.name]) || 0) + (j.counted ? j.points : 0); // only TOP 5 count for the team
+        }
         statements.push(
           db
-            .prepare('UPDATE users SET points = COALESCE(points, 0) + ?, jumper_points = ? WHERE id = ?')
-            .bind(result.teamPoints, JSON.stringify(jp), u.id),
+            .prepare('UPDATE users SET points = COALESCE(points, 0) + ?, jumper_points = ?, counted_points = ? WHERE id = ?')
+            .bind(result.teamPoints, JSON.stringify(jp), JSON.stringify(cp), u.id),
         );
       }
       if (!anyScored) throw new HttpError(400, 'Wpisz pozycję przynajmniej jednego zawodnika z drużyn.');
@@ -148,13 +152,15 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
         const result = contest.teams[u.id];
         if (!result) continue;
         const jp = { ...u.jumperPoints };
+        const cp = { ...u.countedPoints };
         for (const j of result.jumpers) {
           if (j.name in jp) jp[j.name] = Math.max(0, (Number(jp[j.name]) || 0) - j.points);
+          if (j.name in cp) cp[j.name] = Math.max(0, (Number(cp[j.name]) || 0) - (j.counted ? j.points : 0));
         }
         statements.push(
           db
-            .prepare('UPDATE users SET points = MAX(0, COALESCE(points, 0) - ?), jumper_points = ? WHERE id = ?')
-            .bind(result.teamPoints, JSON.stringify(jp), u.id),
+            .prepare('UPDATE users SET points = MAX(0, COALESCE(points, 0) - ?), jumper_points = ?, counted_points = ? WHERE id = ?')
+            .bind(result.teamPoints, JSON.stringify(jp), JSON.stringify(cp), u.id),
         );
       }
       statements.push(db.prepare('DELETE FROM contest_log WHERE id = ?').bind(contest.id));
@@ -166,17 +172,37 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
     if (route === 'POST /api/admin/update-points') {
       const body = await readBody(request);
       const userId = str(body.userId, 'userId');
+      const current = (await loadUsers(db)).find((u) => u.id === userId);
+      if (!current) throw new HttpError(404, 'Nie znaleziono gracza.');
+
       const sets: string[] = [];
       const values: (string | number)[] = [];
       if (body.points !== undefined) {
         sets.push('points = ?');
         values.push(int(body.points, 'Punkty'));
       }
+      let jp = current.jumperPoints;
+      let cp = current.countedPoints;
       if (body.jumperPoints !== undefined) {
+        jp = cleanJumperPoints(body.jumperPoints);
         sets.push('jumper_points = ?');
-        values.push(JSON.stringify(cleanJumperPoints(body.jumperPoints)));
+        values.push(JSON.stringify(jp));
+      }
+      if (body.countedPoints !== undefined) {
+        cp = cleanJumperPoints(body.countedPoints);
+        sets.push('counted_points = ?');
+        values.push(JSON.stringify(cp));
       }
       if (sets.length === 0) throw new HttpError(400, 'Brak danych do zapisania.');
+
+      // Points that counted for the team are a part of the jumper's total, never more.
+      if (body.jumperPoints !== undefined || body.countedPoints !== undefined) {
+        for (const [name, counted] of Object.entries(cp)) {
+          if (counted > (jp[name] ?? 0)) {
+            throw new HttpError(400, `${name}: punkty w tabeli (${counted}) nie mogą być większe niż w rankingu (${jp[name] ?? 0}).`);
+          }
+        }
+      }
       await db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...values, userId).run();
       return json({ success: true });
     }
@@ -202,8 +228,8 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
       const body = await readBody(request);
       const keepRosters = body.keepRosters === true;
       const resetUsers = keepRosters
-        ? db.prepare("UPDATE users SET points = 0, jumper_points = '{}'")
-        : db.prepare("UPDATE users SET points = 0, jumper_points = '{}', main_jumpers = '[]', reserve_jumper = NULL");
+        ? db.prepare("UPDATE users SET points = 0, jumper_points = '{}', counted_points = '{}'")
+        : db.prepare("UPDATE users SET points = 0, jumper_points = '{}', counted_points = '{}', main_jumpers = '[]', reserve_jumper = NULL");
       await db.batch([resetUsers, db.prepare('DELETE FROM contest_log')]);
       return json({ success: true });
     }

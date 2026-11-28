@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS users (
     points INTEGER NOT NULL DEFAULT 0,              -- league table total
     main_jumpers TEXT NOT NULL DEFAULT '[]',        -- JSON array of names (max 5)
     reserve_jumper TEXT,
-    jumper_points TEXT NOT NULL DEFAULT '{}'        -- JSON object: name -> career points
+    jumper_points TEXT NOT NULL DEFAULT '{}',       -- JSON object: name -> ALL points (individual ranking)
+    counted_points TEXT NOT NULL DEFAULT '{}'       -- JSON object: name -> points that counted for the team (TOP 5 of 6)
 );
 
 -- One row per entered contest. `payload` stores the full per-team breakdown,

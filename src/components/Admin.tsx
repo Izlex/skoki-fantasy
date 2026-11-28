@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Download, Key, RotateCcw, Save, Shield, Sliders } from 'lucide-react';
+import { Download, Key, RotateCcw, Save, Shield, Sliders, Star } from 'lucide-react';
 import type { User } from '../../shared/types';
 import { api } from '../api';
 import { useLeague } from '../league';
@@ -27,51 +27,70 @@ function TeamSelect({ users, value, onChange }: { users: User[]; value: string; 
   );
 }
 
+const toInt = (s: string | undefined): number | null => (s !== undefined && /^-?\d+$/.test(s.trim()) ? parseInt(s, 10) : null);
+const smallInput =
+  'w-20 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-center text-white focus:outline-none focus:border-blue-500';
+
 export default function Admin() {
   const { users, contests, run, busy } = useLeague();
   const toast = useToast();
   const firstPlayer = users.find((u) => u.role !== 'admin')?.id ?? users[0]?.id ?? '';
 
-  // --- A: league table points ---
-  const [tableTeamId, setTableTeamId] = useState(firstPlayer);
-  const tableTeam = users.find((u) => u.id === tableTeamId);
-  const [tableDraft, setTableDraft] = useState('0');
-  useEffect(() => setTableDraft(String(tableTeam?.points ?? 0)), [tableTeamId, tableTeam?.points]);
+  // ---------- A: team total + every jumper's points ----------
+  const [teamId, setTeamId] = useState(firstPlayer);
+  const team = users.find((u) => u.id === teamId);
+  const roster = team ? [...team.mainJumpers, ...(team.reserveJumper ? [team.reserveJumper] : [])] : [];
 
-  // --- B: jumper ranking points ---
-  const [rankTeamId, setRankTeamId] = useState(firstPlayer);
-  const rankTeam = users.find((u) => u.id === rankTeamId);
-  const [rankDraft, setRankDraft] = useState<Record<string, string>>({});
-  const rankKey = JSON.stringify([rankTeam?.mainJumpers, rankTeam?.reserveJumper, rankTeam?.jumperPoints]);
+  // What is stored now
+  const baseAll = (n: string) => team?.jumperPoints[n] ?? 0;
+  const baseCounted = (n: string) => (team && n in team.countedPoints ? team.countedPoints[n] : baseAll(n));
+
+  // What the admin typed. "W tabeli" is edited directly; the ranking value and the team total
+  // follow it automatically (by the same difference) until the admin types over them.
+  const [tableDraft, setTableDraft] = useState<Record<string, string>>({});
+  const [rankOverride, setRankOverride] = useState<Record<string, string>>({});
+  const [totalOverride, setTotalOverride] = useState<string | null>(null);
+
+  const dataKey = JSON.stringify([team?.points, team?.mainJumpers, team?.reserveJumper, team?.jumperPoints, team?.countedPoints]);
   useEffect(() => {
-    if (!rankTeam) return;
-    const names = [...rankTeam.mainJumpers, ...(rankTeam.reserveJumper ? [rankTeam.reserveJumper] : [])];
-    setRankDraft(Object.fromEntries(names.map((n) => [n, String(rankTeam.jumperPoints[n] ?? 0)])));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rankTeamId, rankKey]);
+    if (!team) return;
+    setTableDraft(Object.fromEntries(roster.map((n) => [n, String(baseCounted(n))])));
+    setRankOverride({});
+    setTotalOverride(null);
+  }, [teamId, dataKey]);
 
-  // --- C: credentials ---
+  const deltaOf = (n: string) => {
+    const v = toInt(tableDraft[n]);
+    return v === null ? 0 : v - baseCounted(n);
+  };
+  const rankShown = (n: string) => rankOverride[n] ?? String(baseAll(n) + deltaOf(n));
+  const totalShown = totalOverride ?? String((team?.points ?? 0) + roster.reduce((sum, n) => sum + deltaOf(n), 0));
+
+  const saveTeam = (e: FormEvent) => {
+    e.preventDefault();
+    if (!team) return;
+    const total = toInt(totalShown);
+    if (total === null) return toast.error('Wpisz poprawną liczbę punktów drużyny.');
+    const jumperPoints = { ...team.jumperPoints };
+    const countedPoints = { ...team.countedPoints };
+    for (const n of roster) {
+      const counted = toInt(tableDraft[n]);
+      const ranking = toInt(rankShown(n));
+      if (counted === null || ranking === null) return toast.error(`Nieprawidłowa wartość punktów dla: ${n}`);
+      if (counted > ranking) return toast.error(`${n}: punkty w tabeli (${counted}) nie mogą być większe niż w rankingu (${ranking}).`);
+      countedPoints[n] = counted;
+      jumperPoints[n] = ranking;
+    }
+    void run(
+      () => api.updatePoints(team.id, { points: total, jumperPoints, countedPoints }),
+      `Zapisano punkty: ${team.teamName} (suma ${total} pkt).`,
+    );
+  };
+
+  // ---------- B: credentials ----------
   const [credId, setCredId] = useState(firstPlayer);
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
-
-  const saveTable = (e: FormEvent) => {
-    e.preventDefault();
-    if (!tableTeam) return;
-    if (!/^-?\d+$/.test(tableDraft.trim())) return toast.error('Wpisz poprawną liczbę punktów.');
-    void run(() => api.updatePoints(tableTeam.id, { points: parseInt(tableDraft, 10) }), `Tabela Ligi: ${tableTeam.teamName} → ${tableDraft} pkt.`);
-  };
-
-  const saveRanking = (e: FormEvent) => {
-    e.preventDefault();
-    if (!rankTeam) return;
-    const merged = { ...rankTeam.jumperPoints };
-    for (const [name, text] of Object.entries(rankDraft)) {
-      if (!/^-?\d+$/.test(text.trim())) return toast.error(`Nieprawidłowa wartość punktów dla: ${name}`);
-      merged[name] = parseInt(text, 10);
-    }
-    void run(() => api.updatePoints(rankTeam.id, { jumperPoints: merged }), `Ranking skoczków zapisany (${rankTeam.teamName}).`);
-  };
 
   const saveCreds = async (e: FormEvent) => {
     e.preventDefault();
@@ -83,6 +102,7 @@ export default function Admin() {
     }
   };
 
+  // ---------- C: reset + backup ----------
   const reset = (keepRosters: boolean) => {
     const msg = keepRosters
       ? 'Wyzerować punkty i usunąć historię konkursów? Składy zostaną.'
@@ -103,34 +123,91 @@ export default function Admin() {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <Section title="Tabela Ligi – korekta punktów drużyny" icon={<Sliders className="w-5 h-5 text-yellow-400" />}>
-        <p className="text-xs text-slate-500">Zmienia tylko sumę drużyny w Tabeli Ligi. Ranking zawodników zostaje bez zmian.</p>
-        <form onSubmit={saveTable} className="space-y-3">
-          <div><label className={label}>Drużyna</label><TeamSelect users={users} value={tableTeamId} onChange={setTableTeamId} /></div>
-          <div><label className={label}>Punkty w tabeli</label><input type="text" inputMode="numeric" value={tableDraft} onChange={(e) => setTableDraft(e.target.value)} className={input} /></div>
-          <button type="submit" disabled={busy || !tableTeam} className={`${btnPrimary} flex items-center gap-2`}><Save className="w-4 h-4" /> Zapisz</button>
-        </form>
-      </Section>
+      <div className="lg:col-span-2">
+        <Section title="Tabela Ligi – korekta punktów drużyny i zawodników" icon={<Sliders className="w-5 h-5 text-yellow-400" />}>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            <strong className="text-green-400">W tabeli</strong> – punkty zawodnika, które liczyły się do wyniku drużyny.{' '}
+            <strong className="text-slate-200">W rankingu</strong> – wszystkie jego punkty, także z konkursów, w których wypadł z TOP 5 drużyny (różnica
+            to <span className="text-red-400">poza TOP 5</span>). Zmiana „W tabeli” przesuwa o tę samą wartość ranking i sumę drużyny – możesz to jeszcze
+            poprawić ręcznie przed zapisem.
+          </p>
+          <form onSubmit={saveTeam} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={label}>Drużyna</label>
+                <TeamSelect users={users} value={teamId} onChange={setTeamId} />
+              </div>
+              <div>
+                <label className={label}>Suma drużyny w Tabeli Ligi</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={totalShown}
+                  aria-label="Punkty drużyny w tabeli"
+                  onChange={(e) => setTotalOverride(e.target.value)}
+                  className={input}
+                />
+              </div>
+            </div>
 
-      <Section title="Ranking zawodników – korekta punktów" icon={<Sliders className="w-5 h-5 text-emerald-400" />}>
-        <p className="text-xs text-slate-500">Zmienia tylko indywidualne punkty zawodników. Tabela Ligi zostaje bez zmian.</p>
-        <form onSubmit={saveRanking} className="space-y-3">
-          <div><label className={label}>Drużyna</label><TeamSelect users={users} value={rankTeamId} onChange={setRankTeamId} /></div>
-          {Object.keys(rankDraft).length === 0 ? (
-            <p className="text-xs text-slate-500 italic">Ta drużyna nie ma jeszcze składu.</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {Object.entries(rankDraft).map(([name, text]) => (
-                <li key={name} className="flex items-center gap-2 text-xs">
-                  <span className="flex-1 truncate text-slate-300">{name}</span>
-                  <input type="text" inputMode="numeric" value={text} aria-label={`Punkty: ${name}`} onChange={(e) => setRankDraft((cur) => ({ ...cur, [name]: e.target.value }))} className="w-20 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-center text-white focus:outline-none focus:border-blue-500" />
-                </li>
-              ))}
-            </ul>
-          )}
-          <button type="submit" disabled={busy || !rankTeam} className={`${btnPrimary} flex items-center gap-2`}><Save className="w-4 h-4" /> Zapisz</button>
-        </form>
-      </Section>
+            {roster.length === 0 ? (
+              <p className="text-xs text-slate-500 italic">Ta drużyna nie ma jeszcze składu.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-slate-500 uppercase">
+                      <th className="py-1 pr-3 font-semibold">Zawodnik</th>
+                      <th className="py-1 px-2 font-semibold text-center">W tabeli</th>
+                      <th className="py-1 px-2 font-semibold text-center">W rankingu</th>
+                      <th className="py-1 pl-2 font-semibold text-right">Poza TOP 5</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {roster.map((n) => {
+                      const outside = (toInt(rankShown(n)) ?? 0) - (toInt(tableDraft[n]) ?? 0);
+                      return (
+                        <tr key={n} className="border-t border-slate-800/70">
+                          <td className="py-1.5 pr-3 text-slate-300">
+                            {n === team?.reserveJumper && <Star className="inline w-3 h-3 text-yellow-400 fill-yellow-400 mr-1" />}
+                            {n}
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={tableDraft[n] ?? ''}
+                              aria-label={`W tabeli: ${n}`}
+                              onChange={(e) => setTableDraft((cur) => ({ ...cur, [n]: e.target.value }))}
+                              className={smallInput}
+                            />
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={rankShown(n)}
+                              aria-label={`W rankingu: ${n}`}
+                              onChange={(e) => setRankOverride((cur) => ({ ...cur, [n]: e.target.value }))}
+                              className={smallInput}
+                            />
+                          </td>
+                          <td className={`py-1.5 pl-2 text-right font-semibold ${outside > 0 ? 'text-red-400' : outside < 0 ? 'text-orange-400' : 'text-slate-600'}`}>
+                            {outside === 0 ? '—' : outside > 0 ? `+${outside}` : 'błąd'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <button type="submit" disabled={busy || !team} className={`${btnPrimary} flex items-center gap-2`}>
+              <Save className="w-4 h-4" /> Zapisz punkty
+            </button>
+          </form>
+        </Section>
+      </div>
 
       <Section title="Zmiana loginu i hasła gracza" icon={<Key className="w-5 h-5 text-blue-400" />}>
         <form onSubmit={(e) => void saveCreds(e)} className="space-y-3">

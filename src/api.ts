@@ -31,7 +31,7 @@ export const api = {
     request('/api/contests', { name, date, positions }),
   deleteContest: (id: string) => request('/api/contests/delete', { id }),
 
-  updatePoints: (userId: string, patch: { points?: number; jumperPoints?: Record<string, number> }) =>
+  updatePoints: (userId: string, patch: { points?: number; jumperPoints?: Record<string, number>; countedPoints?: Record<string, number> }) =>
     request('/api/admin/update-points', { userId, ...patch }),
   updateCredentials: (userId: string, newUsername: string, newPassword: string) =>
     request('/api/admin/update-credentials', { userId, newUsername, newPassword }),

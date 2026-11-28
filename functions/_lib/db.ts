@@ -37,7 +37,8 @@ async function migrate(db: D1Database): Promise<void> {
       points INTEGER NOT NULL DEFAULT 0,
       main_jumpers TEXT NOT NULL DEFAULT '[]',
       reserve_jumper TEXT,
-      jumper_points TEXT NOT NULL DEFAULT '{}'
+      jumper_points TEXT NOT NULL DEFAULT '{}',
+      counted_points TEXT NOT NULL DEFAULT '{}'
     )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS contest_log (
       id TEXT PRIMARY KEY,
@@ -59,6 +60,46 @@ async function migrate(db: D1Database): Promise<void> {
   for (const [col, ddl] of missing) {
     if (!have.has(col)) await db.prepare(`ALTER TABLE users ADD COLUMN ${ddl}`).run();
   }
+
+  // counted_points was added later. When the column is created, start from the existing
+  // jumper points (atomically, in one batch), then refine using the contest history.
+  if (!have.has('counted_points')) {
+    await db.batch([
+      db.prepare("ALTER TABLE users ADD COLUMN counted_points TEXT NOT NULL DEFAULT '{}'"),
+      db.prepare('UPDATE users SET counted_points = jumper_points'),
+    ]);
+    try {
+      await refineCountedFromHistory(db);
+    } catch (err) {
+      console.error('Could not refine counted points from history (kept plain copy):', err);
+    }
+  }
+}
+
+/**
+ * For contests already stored in the history we know exactly which results were dropped,
+ * so take those points back out of the "counted" tally. Older contests (entered before the
+ * history existed) are unknown and can be corrected by hand in the admin panel.
+ */
+async function refineCountedFromHistory(db: D1Database): Promise<void> {
+  const [users, contests] = await Promise.all([loadUsers(db), loadContests(db, 5000)]);
+  const updates: D1PreparedStatement[] = [];
+  for (const u of users) {
+    const counted = { ...u.countedPoints };
+    let changed = false;
+    for (const c of contests) {
+      for (const j of c.teams[u.id]?.jumpers ?? []) {
+        if (!j.counted && j.points > 0 && j.name in counted) {
+          counted[j.name] = Math.max(0, (Number(counted[j.name]) || 0) - j.points);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      updates.push(db.prepare('UPDATE users SET counted_points = ? WHERE id = ?').bind(JSON.stringify(counted), u.id));
+    }
+  }
+  if (updates.length) await db.batch(updates);
 }
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -79,6 +120,7 @@ interface UserRow {
   main_jumpers: string | null;
   reserve_jumper: string | null;
   jumper_points: string | null;
+  counted_points: string | null;
 }
 
 function toUser(r: UserRow): User {
@@ -91,13 +133,14 @@ function toUser(r: UserRow): User {
     mainJumpers: parseJson<string[]>(r.main_jumpers, []),
     reserveJumper: r.reserve_jumper || null,
     jumperPoints: parseJson<Record<string, number>>(r.jumper_points, {}),
+    countedPoints: parseJson<Record<string, number>>(r.counted_points, {}),
   };
 }
 
 export async function loadUsers(db: D1Database): Promise<User[]> {
   const { results } = await db
     .prepare(
-      'SELECT id, username, role, team_name, points, main_jumpers, reserve_jumper, jumper_points FROM users ORDER BY rowid',
+      'SELECT id, username, role, team_name, points, main_jumpers, reserve_jumper, jumper_points, counted_points FROM users ORDER BY rowid',
     )
     .all<UserRow>();
   return (results ?? []).map(toUser);

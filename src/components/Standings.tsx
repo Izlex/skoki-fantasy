@@ -6,6 +6,30 @@ import { useLeague } from '../league';
 import { useToast } from '../toast';
 import { btnGhost, card, rankBadge, ranks } from '../ui';
 
+/**
+ * Points that counted for the team (green). Points from results that were dropped
+ * (jumper was outside the team's best 5 of 6) are shown in red – they only count
+ * in the individual ranking and are listed in the contest history.
+ */
+function JumperPoints({ user, name }: { user: User; name: string }) {
+  const all = user.jumperPoints[name] || 0;
+  const counted = name in user.countedPoints ? user.countedPoints[name] : all;
+  const dropped = Math.max(0, all - counted);
+  return (
+    <span className="font-bold text-green-400 text-right">
+      {counted} pkt
+      {dropped > 0 && (
+        <span
+          className="ml-2 font-semibold text-red-400"
+          title="Punkty z konkursów, w których ten wynik nie liczył się do TOP 5 drużyny. Są tylko w rankingu zawodników i w historii."
+        >
+          +{dropped} poza TOP 5
+        </span>
+      )}
+    </span>
+  );
+}
+
 export default function Standings({ me }: { me: User }) {
   const { users, contests } = useLeague();
   const toast = useToast();
@@ -83,7 +107,7 @@ export default function Standings({ me }: { me: User }) {
               {isOpen && (
                 <div className="px-4 pb-4 pt-3 bg-slate-900/30 border-t border-slate-800/80 space-y-3">
                   <h4 className="text-xs font-semibold text-slate-400 uppercase">
-                    Skład i punkty zawodników (do Tabeli Ligi liczy się TOP 5 z każdego konkursu)
+                    Skład i punkty zawodników liczone do drużyny (na czerwono: punkty poza TOP 5 – tylko w rankingu)
                   </h4>
                   {user.mainJumpers.length === 0 && !user.reserveJumper ? (
                     <p className="text-xs text-slate-500 italic">Brak wybranych skoczków.</p>
@@ -94,7 +118,7 @@ export default function Standings({ me }: { me: User }) {
                           <span className="text-slate-300">
                             {i + 1}. {flagFor(name)} {name}
                           </span>
-                          <span className="font-bold text-green-400">{user.jumperPoints[name] || 0} pkt</span>
+                          <JumperPoints user={user} name={name} />
                         </div>
                       ))}
                       {user.reserveJumper && (
@@ -102,7 +126,7 @@ export default function Standings({ me }: { me: User }) {
                           <span className="text-yellow-200 flex items-center gap-1">
                             <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> {flagFor(user.reserveJumper)} {user.reserveJumper} (Rezerwa)
                           </span>
-                          <span className="font-bold text-yellow-400">{user.jumperPoints[user.reserveJumper] || 0} pkt</span>
+                          <JumperPoints user={user} name={user.reserveJumper} />
                         </div>
                       )}
                     </div>
