@@ -190,13 +190,15 @@ interface ContestRow {
   status: string | null;
   voided_at: string | null;
   void_reason: string | null;
+  seq: number;
 }
 
-const CONTEST_COLUMNS = 'id, name, contest_date, created_at, payload, snapshot, status, voided_at, void_reason';
+const CONTEST_COLUMNS = 'rowid AS seq, id, name, contest_date, created_at, payload, snapshot, status, voided_at, void_reason';
 
 export function toContest(r: ContestRow): ContestRecord {
   return {
     id: r.id,
+    seq: Number(r.seq) || 0,
     name: r.name,
     date: r.contest_date,
     createdAt: r.created_at,

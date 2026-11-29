@@ -52,6 +52,8 @@ export type ContestStatus = 'active' | 'voided';
 
 export interface ContestRecord {
   id: string;
+  /** order in which contests were entered (snapshots are cumulative in this order) */
+  seq: number;
   name: string;
   date: string; // YYYY-MM-DD
   createdAt: string;

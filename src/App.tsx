@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Send,
   Shield,
+  TrendingUp,
   Trophy,
   UserCheck,
   Users,
@@ -22,6 +23,7 @@ import Login from './components/Login';
 import MyTeam from './components/MyTeam';
 import ScoreEntry from './components/ScoreEntry';
 import Standings from './components/Standings';
+import TeamProgress from './components/TeamProgress';
 import TeamSettings from './components/TeamSettings';
 import { useLeague } from './league';
 
@@ -44,7 +46,7 @@ function saveUser(id: string | null) {
   }
 }
 
-type TabId = 'dashboard' | 'team' | 'settings' | 'contests' | 'scores' | 'history' | 'admin';
+type TabId = 'dashboard' | 'progress' | 'team' | 'settings' | 'contests' | 'scores' | 'history' | 'admin';
 
 export default function App() {
   const { users, contests, error, loading, reload } = useLeague();
@@ -76,6 +78,7 @@ export default function App() {
 
   const tabs: { id: TabId; label: string; Icon: LucideIcon; accent: string; show: boolean }[] = [
     { id: 'dashboard', label: `Klasyfikacja Generalna (${users.length} Graczy)`, Icon: Trophy, accent: 'blue', show: true },
+    { id: 'progress', label: 'Progres drużynowy', Icon: TrendingUp, accent: 'blue', show: true },
     { id: 'team', label: `Moja Drużyna (${me.mainJumpers.length}/${MAX_MAIN_JUMPERS})`, Icon: Users, accent: 'blue', show: true },
     { id: 'settings', label: 'Ustawienia Drużyny', Icon: Edit3, accent: 'blue', show: true },
     { id: 'contests', label: 'Klasyfikacja Fantasy', Icon: FileText, accent: 'blue', show: true },
@@ -151,6 +154,7 @@ export default function App() {
 
       <main className="flex-1 p-4 sm:p-6 max-w-6xl mx-auto w-full space-y-6">
         {tab === 'dashboard' && <Standings me={me} />}
+        {tab === 'progress' && <TeamProgress />}
         {tab === 'team' && <MyTeam me={me} />}
         {tab === 'settings' && <TeamSettings key={me.id} me={me} />}
         {tab === 'contests' && <JumperRanking me={me} />}

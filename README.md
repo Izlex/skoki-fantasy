@@ -70,6 +70,10 @@ schema.sql   documentation of the tables (applied automatically, see above)
   individual ranking and the history, and is shown in red ("poza TOP 5") in the league table.
   The admin panel can edit both tallies per jumper (changing "W tabeli" shifts the ranking value and the
   team total by the same amount until you type over them).
+- **Progres drużynowy** (own tab): a line per team showing totals after each contest, with the contest dates under the
+  chart, and a "Miejsce" view showing league places. It is drawn only from the snapshots stored with each contest, in the
+  order the contests were entered, so manual corrections cannot rewrite it. Contests saved before snapshots existed and
+  cancelled contests are not drawn; nothing is estimated.
 - **Nothing is deleted.** Cancelling a contest takes its points back but keeps the record (marked "ANULOWANY"),
   and a reset keeps all contests in the history as cancelled. Each saved contest stores a snapshot of the league
   right after it (team totals, league places, every jumper's points); snapshots are never rewritten, so later
