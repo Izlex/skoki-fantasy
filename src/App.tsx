@@ -80,7 +80,7 @@ export default function App() {
     { id: 'settings', label: 'Ustawienia Drużyny', Icon: Edit3, accent: 'blue', show: true },
     { id: 'contests', label: 'Klasyfikacja Fantasy', Icon: FileText, accent: 'blue', show: true },
     { id: 'scores', label: 'Wpisz Wyniki', Icon: Send, accent: 'emerald', show: true },
-    { id: 'history', label: `Historia (${contests.length})`, Icon: HistoryIcon, accent: 'blue', show: true },
+    { id: 'history', label: `Historia (${contests.filter((c) => c.status === 'active').length})`, Icon: HistoryIcon, accent: 'blue', show: true },
     { id: 'admin', label: 'Panel Sterowania Admina', Icon: Shield, accent: 'yellow', show: me.role === 'admin' },
   ];
   const accentClasses: Record<string, string> = {

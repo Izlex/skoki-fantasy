@@ -1,4 +1,4 @@
-import type { ContestRecord, Positions, User } from '../shared/types';
+import type { ContestRecord, CorrectionEntry, Positions, User } from '../shared/types';
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -21,15 +21,19 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 export const api = {
   users: () => request<{ users: User[] }>('/api/users'),
   contests: () => request<{ contests: ContestRecord[] }>('/api/contests'),
+  corrections: () => request<{ corrections: CorrectionEntry[] }>('/api/corrections'),
+  exportAll: () => request<Record<string, unknown>>('/api/export'),
 
   updateTeamName: (userId: string, teamName: string) =>
     request('/api/user/update-team', { userId, teamName }),
   updateRoster: (userId: string, mainJumpers: string[], reserveJumper: string | null) =>
     request('/api/user/update-roster', { userId, mainJumpers, reserveJumper }),
 
-  addContest: (name: string, date: string, positions: Positions) =>
-    request('/api/contests', { name, date, positions }),
-  deleteContest: (id: string) => request('/api/contests/delete', { id }),
+  /** requestId makes saving idempotent: the same entry sent twice is only scored once */
+  addContest: (name: string, date: string, positions: Positions, requestId: string) =>
+    request<{ success: boolean; id: string; duplicate?: boolean }>('/api/contests', { name, date, positions, requestId }),
+  /** cancels a contest: points are taken back, the record stays in the history */
+  voidContest: (id: string, reason: string) => request('/api/contests/void', { id, reason }),
 
   updatePoints: (userId: string, patch: { points?: number; jumperPoints?: Record<string, number>; countedPoints?: Record<string, number> }) =>
     request('/api/admin/update-points', { userId, ...patch }),

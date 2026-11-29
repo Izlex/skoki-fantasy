@@ -1,7 +1,8 @@
 import { MAX_MAIN_JUMPERS, scoreTeam } from '../../shared/scoring';
-import type { Positions } from '../../shared/types';
+import { applyResult, buildSnapshot, type AppliedResult } from '../../shared/snapshot';
+import type { Positions, TeamContestResult } from '../../shared/types';
 import type { Env } from '../_lib/db';
-import { HttpError, ensureSchema, loadContest, loadContests, loadUsers } from '../_lib/db';
+import { HttpError, ensureSchema, loadContest, loadContests, loadCorrections, loadUsers, logCorrection } from '../_lib/db';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json;charset=UTF-8', 'Cache-Control': 'no-store' };
 
@@ -67,6 +68,19 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
     // ---------- read ----------
     if (route === 'GET /api/users') return json({ users: await loadUsers(db) });
     if (route === 'GET /api/contests') return json({ contests: await loadContests(db) });
+    if (route === 'GET /api/corrections') return json({ corrections: await loadCorrections(db) });
+
+    // Full export of the league data for backups (passwords are deliberately NOT included).
+    if (route === 'GET /api/export') {
+      return json({
+        app: 'skoki-fantasy',
+        schemaVersion: 3,
+        exportedAt: new Date().toISOString(),
+        users: await loadUsers(db),
+        contests: await loadContests(db, 100000),
+        corrections: await loadCorrections(db, 100000),
+      });
+    }
 
     // ---------- player actions ----------
     if (route === 'POST /api/user/update-team') {
@@ -94,10 +108,23 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
         if (clash) throw new HttpError(409, `${clash} jest już w drużynie „${other.teamName}” (${other.username}).`);
       }
 
-      await db
-        .prepare('UPDATE users SET main_jumpers = ?, reserve_jumper = ? WHERE id = ?')
-        .bind(JSON.stringify(main), reserve, userId)
-        .run();
+      const before = (await loadUsers(db)).find((u) => u.id === userId);
+      const describe = (m: string[], r: string | null) => `${m.join(', ') || '—'} | Rez.: ${r ?? '—'}`;
+      const statements = [
+        db.prepare('UPDATE users SET main_jumpers = ?, reserve_jumper = ? WHERE id = ?').bind(JSON.stringify(main), reserve, userId),
+      ];
+      if (before && describe(before.mainJumpers, before.reserveJumper) !== describe(main, reserve)) {
+        statements.push(
+          logCorrection(db, {
+            kind: 'roster',
+            userId,
+            teamName: before.teamName,
+            oldValue: describe(before.mainJumpers, before.reserveJumper),
+            newValue: describe(main, reserve),
+          }),
+        );
+      }
+      await db.batch(statements);
       return json({ success: true });
     }
 
@@ -107,9 +134,17 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
       const name = str(body.name, 'Nazwa konkursu', 80);
       const date = typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : today();
       const positions = cleanPositions(body.positions);
+      const requestId = typeof body.requestId === 'string' && /^[\w-]{8,64}$/.test(body.requestId) ? body.requestId : null;
+
+      // Same entry sent twice (double click, retry after a lost response) -> never scored twice.
+      if (requestId) {
+        const existing = await db.prepare('SELECT id FROM contest_log WHERE request_id = ?').bind(requestId).first<{ id: string }>();
+        if (existing) return json({ success: true, id: existing.id, duplicate: true });
+      }
 
       const users = await loadUsers(db);
-      const teams: Record<string, ReturnType<typeof scoreTeam>> = {};
+      const teams: Record<string, TeamContestResult> = {};
+      const after: Record<string, AppliedResult> = {};
       const statements: D1PreparedStatement[] = [];
       let anyScored = false;
 
@@ -117,37 +152,48 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
         const result = scoreTeam(u, positions);
         teams[u.id] = result;
         if (result.jumpers.some((j) => j.position !== null)) anyScored = true;
-        const jp = { ...u.jumperPoints };
-        const cp = { ...u.countedPoints };
-        for (const j of result.jumpers) {
-          jp[j.name] = (Number(jp[j.name]) || 0) + j.points; // everything goes to the ranking
-          cp[j.name] = (Number(cp[j.name]) || 0) + (j.counted ? j.points : 0); // only TOP 5 count for the team
-        }
+        const applied = applyResult(u, result);
+        after[u.id] = applied;
         statements.push(
           db
             .prepare('UPDATE users SET points = COALESCE(points, 0) + ?, jumper_points = ?, counted_points = ? WHERE id = ?')
-            .bind(result.teamPoints, JSON.stringify(jp), JSON.stringify(cp), u.id),
+            .bind(result.teamPoints, JSON.stringify(applied.jumperPoints), JSON.stringify(applied.countedPoints), u.id),
         );
       }
       if (!anyScored) throw new HttpError(400, 'Wpisz pozycję przynajmniej jednego zawodnika z drużyn.');
 
+      // Frozen picture of the league right after this contest. It is never rewritten later.
+      const snapshot = buildSnapshot(users, after);
       const id = crypto.randomUUID();
       statements.push(
         db
-          .prepare('INSERT INTO contest_log (id, name, contest_date, payload) VALUES (?, ?, ?, ?)')
-          .bind(id, name, date, JSON.stringify(teams)),
+          .prepare('INSERT INTO contest_log (id, name, contest_date, payload, snapshot, request_id) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(id, name, date, JSON.stringify(teams), JSON.stringify(snapshot), requestId),
       );
-      await db.batch(statements); // atomic: points + history are saved together or not at all
+      try {
+        await db.batch(statements); // atomic: points + history + snapshot are saved together or not at all
+      } catch (err) {
+        // two identical requests at the same moment: the unique request id rejects the second one
+        if (requestId && String(err).includes('UNIQUE')) {
+          const existing = await db.prepare('SELECT id FROM contest_log WHERE request_id = ?').bind(requestId).first<{ id: string }>();
+          if (existing) return json({ success: true, id: existing.id, duplicate: true });
+        }
+        throw err;
+      }
       return json({ success: true, id });
     }
 
-    if (route === 'POST /api/contests/delete') {
+    // Cancelling a contest takes its points back but KEEPS the record (marked as cancelled).
+    if (route === 'POST /api/contests/void' || route === 'POST /api/contests/delete') {
       const body = await readBody(request);
       const contest = await loadContest(db, str(body.id, 'id'));
       if (!contest) throw new HttpError(404, 'Nie znaleziono konkursu.');
+      if (contest.status === 'voided') throw new HttpError(409, 'Ten konkurs jest już anulowany.');
+      const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 200) : null;
 
       const users = await loadUsers(db);
       const statements: D1PreparedStatement[] = [];
+      const removed: string[] = [];
       for (const u of users) {
         const result = contest.teams[u.id];
         if (!result) continue;
@@ -157,13 +203,28 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
           if (j.name in jp) jp[j.name] = Math.max(0, (Number(jp[j.name]) || 0) - j.points);
           if (j.name in cp) cp[j.name] = Math.max(0, (Number(cp[j.name]) || 0) - (j.counted ? j.points : 0));
         }
+        removed.push(`${u.teamName} −${result.teamPoints}`);
         statements.push(
           db
             .prepare('UPDATE users SET points = MAX(0, COALESCE(points, 0) - ?), jumper_points = ?, counted_points = ? WHERE id = ?')
             .bind(result.teamPoints, JSON.stringify(jp), JSON.stringify(cp), u.id),
         );
       }
-      statements.push(db.prepare('DELETE FROM contest_log WHERE id = ?').bind(contest.id));
+      statements.push(
+        db
+          .prepare("UPDATE contest_log SET status = 'voided', voided_at = CURRENT_TIMESTAMP, void_reason = ? WHERE id = ?")
+          .bind(reason, contest.id),
+      );
+      statements.push(
+        logCorrection(db, {
+          kind: 'contest_void',
+          contestId: contest.id,
+          contestName: contest.name,
+          oldValue: 'aktywny',
+          newValue: 'anulowany',
+          note: [reason, `Odjęto punkty: ${removed.join(', ')}`].filter(Boolean).join(' · '),
+        }),
+      );
       await db.batch(statements);
       return json({ success: true });
     }
@@ -203,7 +264,21 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
           }
         }
       }
-      await db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...values, userId).run();
+      // Every changed value is written to the correction log together with the change itself.
+      const statements: D1PreparedStatement[] = [db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...values, userId)];
+      if (body.points !== undefined && int(body.points, 'Punkty') !== current.points) {
+        statements.push(logCorrection(db, { kind: 'team_points', userId, teamName: current.teamName, oldValue: current.points, newValue: int(body.points, 'Punkty') }));
+      }
+      const diff = (kind: 'jumper_points' | 'counted_points', before: Record<string, number>, next: Record<string, number>) => {
+        for (const name of new Set([...Object.keys(before), ...Object.keys(next)])) {
+          const a = Number(before[name]) || 0;
+          const b = Number(next[name]) || 0;
+          if (a !== b) statements.push(logCorrection(db, { kind, userId, teamName: current.teamName, jumper: name, oldValue: a, newValue: b }));
+        }
+      };
+      if (body.jumperPoints !== undefined) diff('jumper_points', current.jumperPoints, jp);
+      if (body.countedPoints !== undefined) diff('counted_points', current.countedPoints, cp);
+      await db.batch(statements);
       return json({ success: true });
     }
 
@@ -230,7 +305,15 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
       const resetUsers = keepRosters
         ? db.prepare("UPDATE users SET points = 0, jumper_points = '{}', counted_points = '{}'")
         : db.prepare("UPDATE users SET points = 0, jumper_points = '{}', counted_points = '{}', main_jumpers = '[]', reserve_jumper = NULL");
-      await db.batch([resetUsers, db.prepare('DELETE FROM contest_log')]);
+      await db.batch([
+        resetUsers,
+        // the contests stay in the history, marked as cancelled by the reset (nothing is deleted)
+        db.prepare("UPDATE contest_log SET status = 'voided', voided_at = CURRENT_TIMESTAMP, void_reason = 'Reset ligi' WHERE status = 'active'"),
+        logCorrection(db, {
+          kind: 'reset',
+          note: keepRosters ? 'Wyzerowano punkty. Składy zostały. Konkursy oznaczone jako anulowane.' : 'Pełny reset: punkty i składy. Konkursy oznaczone jako anulowane.',
+        }),
+      ]);
       return json({ success: true });
     }
 

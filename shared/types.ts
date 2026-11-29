@@ -34,12 +34,51 @@ export interface TeamContestResult {
   teamPoints: number;
 }
 
+/** State of one team right AFTER a contest, frozen when the contest was saved. */
+export interface TeamSnapshot {
+  teamName: string;
+  points: number; // team total after the contest
+  rank: number; // official league place after the contest (equal points share a place)
+  jumperPoints: Record<string, number>; // all individual points after the contest
+  countedPoints: Record<string, number>; // points that counted for the team after the contest
+}
+
+/** League state immediately after a contest. Never rewritten later. */
+export interface ContestSnapshot {
+  teams: Record<string, TeamSnapshot>; // keyed by user id
+}
+
+export type ContestStatus = 'active' | 'voided';
+
 export interface ContestRecord {
   id: string;
   name: string;
   date: string; // YYYY-MM-DD
   createdAt: string;
   teams: Record<string, TeamContestResult>; // keyed by user id
+  /** 'voided' = cancelled by the admin: points were taken back, but the record is kept. */
+  status: ContestStatus;
+  voidedAt: string | null;
+  voidReason: string | null;
+  /** null for contests saved before snapshots existed (nothing is invented for them) */
+  snapshot: ContestSnapshot | null;
+}
+
+export type CorrectionKind = 'team_points' | 'jumper_points' | 'counted_points' | 'roster' | 'contest_void' | 'reset';
+
+/** One line of the correction log: what changed, from what, to what, and when. */
+export interface CorrectionEntry {
+  id: string;
+  createdAt: string;
+  kind: CorrectionKind;
+  userId: string | null;
+  teamName: string | null;
+  jumper: string | null;
+  contestId: string | null;
+  contestName: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  note: string | null;
 }
 
 /** jumper name -> finishing position (null / missing = did not score) */

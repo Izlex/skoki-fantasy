@@ -7,21 +7,21 @@ import { useToast } from '../toast';
 import { btnGhost, card, rankBadge, ranks } from '../ui';
 
 /**
- * Points that counted for the team (green). Points from results that were dropped
- * (jumper was outside the team's best 5 of 6) are shown in red – they only count
- * in the individual ranking and are listed in the contest history.
+ * Points that counted for the team (green). If the jumper's result in the MOST RECENT contest
+ * did not count (he was outside the team's best 5 of 6), those points are shown in red.
+ * The red mark disappears by itself once the next contest is entered; the points themselves
+ * stay in the individual ranking and in the contest history.
  */
-function JumperPoints({ user, name }: { user: User; name: string }) {
+function JumperPoints({ user, name, dropped, contestName }: { user: User; name: string; dropped: number; contestName?: string }) {
   const all = user.jumperPoints[name] || 0;
   const counted = name in user.countedPoints ? user.countedPoints[name] : all;
-  const dropped = Math.max(0, all - counted);
   return (
     <span className="font-bold text-green-400 text-right">
       {counted} pkt
       {dropped > 0 && (
         <span
           className="ml-2 font-semibold text-red-400"
-          title="Punkty z konkursów, w których ten wynik nie liczył się do TOP 5 drużyny. Są tylko w rankingu zawodników i w historii."
+          title={`W konkursie „${contestName ?? 'ostatnim'}” ten wynik nie liczył się do TOP 5 drużyny. Punkty są tylko w rankingu zawodników i w historii.`}
         >
           +{dropped} poza TOP 5
         </span>
@@ -40,7 +40,13 @@ export default function Standings({ me }: { me: User }) {
     [users],
   );
   const places = ranks(sorted.map((u) => u.points));
-  const last = contests[0];
+  const last = contests.find((c) => c.status === 'active'); // cancelled contests are ignored
+
+  /** Points a jumper scored in the latest contest that did NOT count for his team (0 if none). */
+  const droppedInLast = (userId: string, name: string): number => {
+    const j = last?.teams[userId]?.jumpers.find((x) => x.name === name);
+    return j && !j.counted ? j.points : 0;
+  };
 
   const copyTable = async () => {
     const lines = [
@@ -107,26 +113,34 @@ export default function Standings({ me }: { me: User }) {
               {isOpen && (
                 <div className="px-4 pb-4 pt-3 bg-slate-900/30 border-t border-slate-800/80 space-y-3">
                   <h4 className="text-xs font-semibold text-slate-400 uppercase">
-                    Skład i punkty zawodników liczone do drużyny (na czerwono: punkty poza TOP 5 – tylko w rankingu)
+                    Skład i punkty zawodników liczone do drużyny (na czerwono: wynik z ostatniego konkursu, który nie liczył się do TOP 5)
                   </h4>
                   {user.mainJumpers.length === 0 && !user.reserveJumper ? (
                     <p className="text-xs text-slate-500 italic">Brak wybranych skoczków.</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                      {user.mainJumpers.map((name, i) => (
-                        <div key={name} className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-between text-xs">
-                          <span className="text-slate-300">
-                            {i + 1}. {flagFor(name)} {name}
-                          </span>
-                          <JumperPoints user={user} name={name} />
-                        </div>
-                      ))}
+                      {user.mainJumpers.map((name, i) => {
+                        const dropped = droppedInLast(user.id, name);
+                        return (
+                          <div
+                            key={name}
+                            className={`p-2.5 bg-slate-950 border rounded-lg flex items-center justify-between text-xs ${dropped > 0 ? 'border-red-500/50' : 'border-slate-800'}`}
+                          >
+                            <span className="text-slate-300">
+                              {i + 1}. {flagFor(name)} {name}
+                            </span>
+                            <JumperPoints user={user} name={name} dropped={dropped} contestName={last?.name} />
+                          </div>
+                        );
+                      })}
                       {user.reserveJumper && (
-                        <div className="p-2.5 bg-yellow-950/20 border border-yellow-500/30 rounded-lg flex items-center justify-between text-xs">
+                        <div
+                          className={`p-2.5 bg-yellow-950/20 border rounded-lg flex items-center justify-between text-xs ${droppedInLast(user.id, user.reserveJumper) > 0 ? 'border-red-500/50' : 'border-yellow-500/30'}`}
+                        >
                           <span className="text-yellow-200 flex items-center gap-1">
                             <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" /> {flagFor(user.reserveJumper)} {user.reserveJumper} (Rezerwa)
                           </span>
-                          <JumperPoints user={user} name={user.reserveJumper} />
+                          <JumperPoints user={user} name={user.reserveJumper} dropped={droppedInLast(user.id, user.reserveJumper)} contestName={last?.name} />
                         </div>
                       )}
                     </div>

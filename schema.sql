@@ -26,5 +26,26 @@ CREATE TABLE IF NOT EXISTS contest_log (
     name TEXT NOT NULL,
     contest_date TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,                          -- per-team breakdown of the contest
+    snapshot TEXT,                                  -- league state right AFTER the contest (never rewritten); NULL for contests saved before snapshots existed
+    request_id TEXT,                                -- unique per entry: the same entry saved twice is only scored once
+    status TEXT NOT NULL DEFAULT 'active',          -- 'active' | 'voided' (cancelled: points taken back, record kept)
+    voided_at TEXT,
+    void_reason TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contest_request_id ON contest_log(request_id);
+
+-- Every manual change: what, old value, new value, when.
+CREATE TABLE IF NOT EXISTS correction_log (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    kind TEXT NOT NULL,        -- team_points | jumper_points | counted_points | roster | contest_void | reset
+    user_id TEXT,
+    team_name TEXT,
+    jumper TEXT,
+    contest_id TEXT,
+    contest_name TEXT,
+    old_value TEXT,
+    new_value TEXT,
+    note TEXT
 );

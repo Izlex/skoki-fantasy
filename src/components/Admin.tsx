@@ -105,20 +105,25 @@ export default function Admin() {
   // ---------- C: reset + backup ----------
   const reset = (keepRosters: boolean) => {
     const msg = keepRosters
-      ? 'Wyzerować punkty i usunąć historię konkursów? Składy zostaną.'
-      : 'PEŁNY RESET: punkty, historia ORAZ składy wszystkich drużyn zostaną wyczyszczone. Kontynuować?';
+      ? 'Wyzerować punkty? Składy zostaną, a konkursy zostaną w historii jako anulowane.'
+      : 'PEŁNY RESET: punkty ORAZ składy wszystkich drużyn zostaną wyczyszczone (konkursy zostaną w historii jako anulowane). Kontynuować?';
     if (!window.confirm(msg)) return;
     void run(() => api.reset(keepRosters), 'Liga została zresetowana.');
   };
 
-  const backup = () => {
-    const data = { exportedAt: new Date().toISOString(), users, contests };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `skoki-fantasy-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const backup = async () => {
+    try {
+      const data = await api.exportAll(); // everything from the database: teams, all contests with snapshots, correction log
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `skoki-fantasy-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Kopia zapasowa pobrana.');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Nie udało się pobrać kopii zapasowej.');
+    }
   };
 
   return (
@@ -219,14 +224,14 @@ export default function Admin() {
       </Section>
 
       <Section title="Kopia zapasowa i reset" icon={<Shield className="w-5 h-5 text-red-400" />}>
-        <p className="text-xs text-slate-500">Przed resetem pobierz kopię zapasową (składy, punkty i historia konkursów w pliku JSON).</p>
-        <button onClick={backup} className={btnGhost}><Download className="w-4 h-4" /> Pobierz kopię zapasową</button>
+        <p className="text-xs text-slate-500">Przed resetem pobierz kopię zapasową (składy, punkty, cała historia konkursów ze zdjęciami tabeli i historia korekt w pliku JSON, bez haseł).</p>
+        <button onClick={() => void backup()} className={btnGhost}><Download className="w-4 h-4" /> Pobierz kopię zapasową</button>
         <div className="pt-3 border-t border-slate-800 space-y-2">
           <button onClick={() => reset(true)} disabled={busy} className={`${btnDanger} w-full flex items-center justify-center gap-2`}>
-            <RotateCcw className="w-4 h-4" /> Wyzeruj punkty i historię (zostaw składy)
+            <RotateCcw className="w-4 h-4" /> Wyzeruj punkty (zostaw składy i historię)
           </button>
           <button onClick={() => reset(false)} disabled={busy} className={`${btnDanger} w-full flex items-center justify-center gap-2`}>
-            <RotateCcw className="w-4 h-4" /> Pełny reset (punkty, historia i składy)
+            <RotateCcw className="w-4 h-4" /> Pełny reset (punkty i składy)
           </button>
         </div>
       </Section>

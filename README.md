@@ -57,7 +57,8 @@ schema.sql   documentation of the tables (applied automatically, see above)
 
 ## API (all JSON, same origin)
 
-`GET /api/users` · `GET /api/contests` · `POST /api/contests` · `POST /api/contests/delete` ·
+`GET /api/users` · `GET /api/contests` · `POST /api/contests` · `POST /api/contests/void` ·
+`GET /api/corrections` · `GET /api/export` ·
 `POST /api/user/update-team` · `POST /api/user/update-roster` · `POST /api/admin/update-points` ·
 `POST /api/admin/update-credentials` · `POST /api/admin/reset` · `GET /api/health`
 
@@ -69,5 +70,13 @@ schema.sql   documentation of the tables (applied automatically, see above)
   individual ranking and the history, and is shown in red ("poza TOP 5") in the league table.
   The admin panel can edit both tallies per jumper (changing "W tabeli" shifts the ranking value and the
   team total by the same amount until you type over them).
+- **Nothing is deleted.** Cancelling a contest takes its points back but keeps the record (marked "ANULOWANY"),
+  and a reset keeps all contests in the history as cancelled. Each saved contest stores a snapshot of the league
+  right after it (team totals, league places, every jumper's points); snapshots are never rewritten, so later
+  corrections cannot change history. Contests saved before snapshots existed simply have none.
+- Every manual correction (team points, jumper points, roster changes, cancelled contests, resets) is written to
+  the correction log with the old and the new value (History tab → "Historia korekt").
+- Saving a contest is idempotent: each entry carries a request id, so a double click or a retry is scored once.
+- Admin → "Pobierz kopię zapasową" exports teams, all contests with snapshots and the correction log (no passwords).
 - Points are always calculated on the server, in one database transaction together with the history entry,
   so a double-click or two open tabs cannot double-count a contest, and any contest can be undone exactly.

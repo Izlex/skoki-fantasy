@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Send, Star } from 'lucide-react';
 import type { Positions } from '../../shared/types';
 import { flagFor } from '../../shared/jumpers';
 import { parsePosition, scoreTeam } from '../../shared/scoring';
 import { api } from '../api';
 import { useLeague } from '../league';
+import { useToast } from '../toast';
 import { btnSuccess, card, input, label } from '../ui';
 
 // local date (toISOString would use UTC and be off by a day just after midnight)
@@ -13,13 +14,69 @@ const todayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** Unique id of ONE entry. The server ignores a second request with the same id. */
+const newRequestId = () => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+};
+
+// ---- draft of an unfinished entry, kept in this browser so a refresh / tab switch loses nothing
+const DRAFT_KEY = 'skoki-contest-draft';
+interface Draft {
+  name: string;
+  date: string;
+  raw: Record<string, string>;
+  requestId: string;
+}
+function loadDraft(): Draft | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null');
+    if (d && typeof d === 'object' && d.raw && typeof d.raw === 'object' && typeof d.requestId === 'string') return d as Draft;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+function saveDraft(draft: Draft | null) {
+  try {
+    if (draft) localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* private mode etc. */
+  }
+}
+
 export default function ScoreEntry({ onSaved }: { onSaved: () => void }) {
   const { users, contests, run, busy } = useLeague();
-  const [name, setName] = useState('');
-  const [date, setDate] = useState(todayIso);
-  const [raw, setRaw] = useState<Record<string, string>>({});
+  const toast = useToast();
 
-  const defaultName = `Konkurs ${contests.length + 1}`;
+  const [initial] = useState(() => {
+    const d = loadDraft();
+    const has = !!d && (d.name.trim() !== '' || Object.values(d.raw).some((v) => v.trim() !== ''));
+    return {
+      name: has ? d!.name : '',
+      date: has ? d!.date || todayIso() : todayIso(),
+      raw: has ? d!.raw : ({} as Record<string, string>),
+      requestId: d ? d.requestId : newRequestId(),
+      restored: has,
+    };
+  });
+  const [name, setName] = useState(initial.name);
+  const [date, setDate] = useState(initial.date);
+  const [raw, setRaw] = useState<Record<string, string>>(initial.raw);
+  const [requestId, setRequestId] = useState(initial.requestId);
+
+  // keep the draft (including its request id) up to date
+  useEffect(() => {
+    const empty = name.trim() === '' && Object.values(raw).every((v) => v.trim() === '');
+    saveDraft(empty ? null : { name, date, raw, requestId });
+  }, [name, date, raw, requestId]);
+
+  const activeCount = contests.filter((c) => c.status === 'active').length;
+  const defaultName = `Konkurs ${activeCount + 1}`;
 
   const positions = useMemo(() => {
     const p: Positions = {};
@@ -30,18 +87,27 @@ export default function ScoreEntry({ onSaved }: { onSaved: () => void }) {
   const results = useMemo(() => users.map((u) => ({ user: u, result: scoreTeam(u, positions) })), [users, positions]);
   const anyEntered = results.some((r) => r.result.jumpers.some((j) => j.position !== null));
 
+  const clearForm = () => {
+    setRaw({});
+    setName('');
+    setRequestId(newRequestId());
+    saveDraft(null);
+  };
+
   const submit = async () => {
+    const title = name.trim() || defaultName;
     const summary = results.map((r) => `${r.user.teamName}: +${r.result.teamPoints} pkt`).join('\n');
-    if (!window.confirm(`Zapisać wyniki „${name.trim() || defaultName}”?\n\n${summary}`)) return;
-    const ok = await run(
-      () => api.addContest(name.trim() || defaultName, date, positions),
-      'Wyniki zapisane! Tabela Ligi i ranking skoczków zaktualizowane.',
-    );
-    if (ok) {
-      setRaw({});
-      setName('');
-      onSaved();
-    }
+    if (!window.confirm(`Zapisać wyniki „${title}”?\n\n${summary}`)) return;
+    let duplicate = false;
+    const ok = await run(async () => {
+      const res = await api.addContest(title, date, positions, requestId);
+      duplicate = !!res.duplicate;
+    });
+    if (!ok) return; // the error toast is already shown; the same request id is kept for a safe retry
+    if (duplicate) toast.info('Ten konkurs był już zapisany – drugie wysłanie zostało zignorowane (punkty nie zostały dodane drugi raz).');
+    else toast.success('Wyniki zapisane! Tabela Ligi i ranking skoczków zaktualizowane.');
+    clearForm();
+    onSaved();
   };
 
   return (
@@ -54,6 +120,11 @@ export default function ScoreEntry({ onSaved }: { onSaved: () => void }) {
           Wpisz miejsce każdego skoczka (puste = nie punktował / DNS / DQ). Przy remisie wpisz to samo miejsce.
           Do Tabeli Ligi liczy się <strong>TOP 5 z 6</strong> wyników drużyny, a każdy zawodnik dostaje swoje punkty do rankingu.
         </p>
+        {initial.restored && (
+          <p className="text-xs text-blue-200/90 bg-blue-950/30 border border-blue-500/30 rounded-lg p-2.5">
+            Przywrócono niedokończony formularz – zapisuje się automatycznie w tej przeglądarce.
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="sm:col-span-2">
             <label className={label}>Nazwa konkursu</label>
@@ -114,12 +185,12 @@ export default function ScoreEntry({ onSaved }: { onSaved: () => void }) {
         ))}
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 flex-wrap">
         <button onClick={() => void submit()} disabled={busy || !anyEntered} className={btnSuccess}>
           {busy ? 'Zapisywanie...' : 'Zatwierdź wyniki'}
         </button>
-        {Object.keys(raw).length > 0 && (
-          <button onClick={() => setRaw({})} className="text-xs text-slate-400 hover:text-slate-200 underline">
+        {(Object.keys(raw).length > 0 || name !== '') && (
+          <button onClick={clearForm} className="text-xs text-slate-400 hover:text-slate-200 underline">
             Wyczyść formularz
           </button>
         )}

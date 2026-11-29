@@ -1,4 +1,4 @@
-import type { ContestRecord, TeamContestResult, User } from '../../shared/types';
+import type { ContestRecord, ContestSnapshot, CorrectionEntry, CorrectionKind, TeamContestResult, User } from '../../shared/types';
 
 export interface Env {
   DB: D1Database;
@@ -45,7 +45,25 @@ async function migrate(db: D1Database): Promise<void> {
       name TEXT NOT NULL,
       contest_date TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      payload TEXT NOT NULL
+      payload TEXT NOT NULL,
+      snapshot TEXT,
+      request_id TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      voided_at TEXT,
+      void_reason TEXT
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS correction_log (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      kind TEXT NOT NULL,
+      user_id TEXT,
+      team_name TEXT,
+      jumper TEXT,
+      contest_id TEXT,
+      contest_name TEXT,
+      old_value TEXT,
+      new_value TEXT,
+      note TEXT
     )`),
   ]);
 
@@ -60,6 +78,22 @@ async function migrate(db: D1Database): Promise<void> {
   for (const [col, ddl] of missing) {
     if (!have.has(col)) await db.prepare(`ALTER TABLE users ADD COLUMN ${ddl}`).run();
   }
+
+  // contest_log gained snapshots, duplicate protection and "voided" status later.
+  const cinfo = await db.prepare('PRAGMA table_info(contest_log)').all<{ name: string }>();
+  const chave = new Set((cinfo.results ?? []).map((c) => c.name));
+  const contestCols: [string, string][] = [
+    ['snapshot', 'snapshot TEXT'],
+    ['request_id', 'request_id TEXT'],
+    ['status', "status TEXT NOT NULL DEFAULT 'active'"],
+    ['voided_at', 'voided_at TEXT'],
+    ['void_reason', 'void_reason TEXT'],
+  ];
+  for (const [col, ddl] of contestCols) {
+    if (!chave.has(col)) await db.prepare(`ALTER TABLE contest_log ADD COLUMN ${ddl}`).run();
+  }
+  // one contest per request id: saving the same entry twice can never score it twice
+  await db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_contest_request_id ON contest_log(request_id)').run();
 
   // counted_points was added later. When the column is created, start from the existing
   // jumper points (atomically, in one batch), then refine using the contest history.
@@ -152,7 +186,13 @@ interface ContestRow {
   contest_date: string;
   created_at: string;
   payload: string;
+  snapshot: string | null;
+  status: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
 }
+
+const CONTEST_COLUMNS = 'id, name, contest_date, created_at, payload, snapshot, status, voided_at, void_reason';
 
 export function toContest(r: ContestRow): ContestRecord {
   return {
@@ -161,23 +201,93 @@ export function toContest(r: ContestRow): ContestRecord {
     date: r.contest_date,
     createdAt: r.created_at,
     teams: parseJson<Record<string, TeamContestResult>>(r.payload, {}),
+    status: r.status === 'voided' ? 'voided' : 'active',
+    voidedAt: r.voided_at ?? null,
+    voidReason: r.void_reason ?? null,
+    snapshot: r.snapshot ? parseJson<ContestSnapshot | null>(r.snapshot, null) : null,
   };
 }
 
-export async function loadContests(db: D1Database, limit = 200): Promise<ContestRecord[]> {
+export async function loadContests(db: D1Database, limit = 500): Promise<ContestRecord[]> {
   const { results } = await db
-    .prepare(
-      'SELECT id, name, contest_date, created_at, payload FROM contest_log ORDER BY contest_date DESC, created_at DESC, rowid DESC LIMIT ?',
-    )
+    .prepare(`SELECT ${CONTEST_COLUMNS} FROM contest_log ORDER BY contest_date DESC, created_at DESC, rowid DESC LIMIT ?`)
     .bind(limit)
     .all<ContestRow>();
   return (results ?? []).map(toContest);
 }
 
 export async function loadContest(db: D1Database, id: string): Promise<ContestRecord | null> {
-  const row = await db
-    .prepare('SELECT id, name, contest_date, created_at, payload FROM contest_log WHERE id = ?')
-    .bind(id)
-    .first<ContestRow>();
+  const row = await db.prepare(`SELECT ${CONTEST_COLUMNS} FROM contest_log WHERE id = ?`).bind(id).first<ContestRow>();
   return row ? toContest(row) : null;
+}
+
+// ---------- correction log ----------
+
+export interface CorrectionInput {
+  kind: CorrectionKind;
+  userId?: string | null;
+  teamName?: string | null;
+  jumper?: string | null;
+  contestId?: string | null;
+  contestName?: string | null;
+  oldValue?: string | number | null;
+  newValue?: string | number | null;
+  note?: string | null;
+}
+
+/** Statement that appends one line to the correction log. Run it in the same batch as the change itself. */
+export function logCorrection(db: D1Database, c: CorrectionInput): D1PreparedStatement {
+  const text = (v: string | number | null | undefined) => (v === null || v === undefined ? null : String(v));
+  return db
+    .prepare(
+      'INSERT INTO correction_log (id, kind, user_id, team_name, jumper, contest_id, contest_name, old_value, new_value, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    .bind(
+      crypto.randomUUID(),
+      c.kind,
+      c.userId ?? null,
+      c.teamName ?? null,
+      c.jumper ?? null,
+      c.contestId ?? null,
+      c.contestName ?? null,
+      text(c.oldValue),
+      text(c.newValue),
+      c.note ?? null,
+    );
+}
+
+interface CorrectionRow {
+  id: string;
+  created_at: string;
+  kind: string;
+  user_id: string | null;
+  team_name: string | null;
+  jumper: string | null;
+  contest_id: string | null;
+  contest_name: string | null;
+  old_value: string | null;
+  new_value: string | null;
+  note: string | null;
+}
+
+export async function loadCorrections(db: D1Database, limit = 500): Promise<CorrectionEntry[]> {
+  const { results } = await db
+    .prepare(
+      'SELECT id, created_at, kind, user_id, team_name, jumper, contest_id, contest_name, old_value, new_value, note FROM correction_log ORDER BY created_at DESC, rowid DESC LIMIT ?',
+    )
+    .bind(limit)
+    .all<CorrectionRow>();
+  return (results ?? []).map((r) => ({
+    id: r.id,
+    createdAt: r.created_at,
+    kind: r.kind as CorrectionKind,
+    userId: r.user_id,
+    teamName: r.team_name,
+    jumper: r.jumper,
+    contestId: r.contest_id,
+    contestName: r.contest_name,
+    oldValue: r.old_value,
+    newValue: r.new_value,
+    note: r.note,
+  }));
 }
